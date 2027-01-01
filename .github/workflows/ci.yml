@@ -23,6 +23,13 @@ jobs:
       - run: go test ./...
       - if: matrix.os == 'ubuntu-latest'
         run: test -z "$(gofmt -l .)"
+      - name: No compiled or other binary files
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          if git diff --numstat "$(git hash-object -t tree /dev/null)" HEAD | grep '^-'; then
+            echo "Remove these binary files from the commit."
+            exit 1
+          fi
   install:
     runs-on: ubuntu-latest
     steps:
