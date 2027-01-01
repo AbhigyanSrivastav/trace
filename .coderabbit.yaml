@@ -1,0 +1,29 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+# Short, advisory reviews. The maintainer decides what gets merged.
+reviews:
+  profile: quiet
+  high_level_summary: false
+  sequence_diagrams: false
+  estimate_code_review_effort: false
+  related_issues: false
+  related_prs: false
+  suggested_labels: false
+  suggested_reviewers: false
+  in_progress_fortune: false
+  # The bot comments, and does not push code.
+  finishing_touches:
+    unit_tests:
+      enabled: false
+    simplify:
+      enabled: false
+    autofix:
+      enabled: false
+    fix_ci:
+      enabled: false
+    resolve_merge_conflict:
+      enabled: false
+  path_instructions:
+    - path: "**"
+      instructions: >-
+        Check changes against "What fits" in CONTRIBUTING.md. Report bugs, security problems, lost
+        or exposed user data, and broken reading of older records. Leave out style and praise.
