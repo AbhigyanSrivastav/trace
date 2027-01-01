@@ -8,7 +8,9 @@ When you move between Claude Code, Codex and your own editing, each one starts w
 
 ## Onboard your agent
 
-Paste this into Claude Code, Codex or another coding agent, and it sets Trace up for you:
+[![Onboard your agent](https://img.shields.io/badge/Onboard_your_agent-0f766e?style=for-the-badge)](https://keeptrace.dev/docs#onboard-your-agent)
+
+The button opens the prompt with a copy button. Or copy it here. Paste it into Claude Code, Codex or another coding agent, and it sets Trace up for you:
 
 ```text
 Set up Trace for me. Read https://keeptrace.dev/docs.md, install Trace if `git trace status` does not work, then follow that page whenever you change code in a Git repository.
