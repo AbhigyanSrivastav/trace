@@ -78,6 +78,9 @@ func TestNextAgentSeesEveryChange(t *testing.T) {
 	f.has(f.hook("codex", "b", "SessionStart", ""), "still working or was cut off")
 	f.hook("claude", "a", "PreToolUse", "")
 	f.write("second.txt", "two\n")
+	if command([]string{"history"}) != 0 { // An agent may look at the history in the middle of its own step.
+		t.Fatal("history failed")
+	}
 	f.hook("claude", "a", "PostToolUse", "")
 	f.write("second.txt", "formatted\n")
 	f.hook("claude", "a", "Stop", "parser split, lexer still to do")

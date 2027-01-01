@@ -50,9 +50,13 @@ func command(args []string) (code int) {
 		setup(open("."))
 	case args[0] == "history" && len(args) <= 2:
 		r := open(".")
-		// Show edits made since the last hook too.
+		// Show edits made since the last hook too, unless an agent is mid-step and will claim them.
 		if r.enabled() {
-			r.locked(func() { r.sweep(State{}) })
+			r.locked(func() {
+				if !r.othersBusy("") {
+					r.sweep(State{})
+				}
+			})
 		}
 		if len(args) == 2 {
 			fmt.Print(r.show("", "-n20", "-p", ref, "--", args[1]))
