@@ -134,7 +134,11 @@ func (v view) files(indent int, files []File, n int) {
 	for _, f := range shown {
 		longest = max(longest, utf8.RuneCountInString(f.Path))
 	}
-	longest = max(min(longest, v.width-indent-14), 8)
+	room := 7 // For each line count.
+	if v.width-indent-2*room < 8 {
+		room = 5
+	}
+	longest = max(min(longest, v.width-indent-2*room), 7)
 	for _, f := range shown {
 		path := []rune(clean(f.Path))
 		if len(path) > longest {
@@ -143,10 +147,10 @@ func (v view) files(indent int, files []File, n int) {
 		line := margin + string(path) + strings.Repeat(" ", longest-len(path))
 		count := func(sign, n, code string) {
 			if n == "" || n == "0" || n == "-" {
-				line += strings.Repeat(" ", 7)
+				line += strings.Repeat(" ", room)
 				return
 			}
-			line += strings.Repeat(" ", max(7-len(sign+n), 1)) + v.paint(code, sign+n)
+			line += strings.Repeat(" ", max(room-len(sign+n), 1)) + v.paint(code, sign+n)
 		}
 		count("+", f.Added, green)
 		count("-", f.Removed, red)

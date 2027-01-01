@@ -457,6 +457,30 @@ func TestNoTaskToSuggest(t *testing.T) {
 	f.lacks(text.String(), "git trace show")
 }
 
+func TestNarrowTerminal(t *testing.T) {
+	f := newFixture(t)
+	f.write("src/authentication.ts", strings.Repeat("old\n", 120))
+	f.trace("commit", "-m", "First")
+	f.write("src/authentication.ts", strings.Repeat("new\n", 345))
+	f.trace("commit", "-m", "Second")
+	for width := 30; width <= 50; width++ {
+		for _, command := range []string{"show", "log"} {
+			args := []string{command}
+			if command == "show" {
+				args = append(args, strings.Fields(f.trace("status"))[2])
+			}
+			var text bytes.Buffer
+			run(args, view{Writer: &text, pretty: true, width: width})
+			f.has(text.String(), "+345", "-120")
+			for _, line := range strings.Split(text.String(), "\n") {
+				if strings.Contains(line, "+345") && len([]rune(line)) > width {
+					t.Fatalf("%s: %d characters in %d columns: %q", command, len([]rune(line)), width, line)
+				}
+			}
+		}
+	}
+}
+
 func TestInstall(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
