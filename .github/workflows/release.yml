@@ -39,8 +39,8 @@ jobs:
       # npm accepts this workflow without a token, but only for a package that already exists.
       # The first version is published by hand, from the file in the GitHub release.
       - run: |
-          if npm view keeptrace version; then
-            npm publish ./dist/keeptrace-*.tgz
-          else
+          if npm view keeptrace 2>&1 | grep -q E404; then
             echo "::warning::keeptrace is not on npm yet, so it was not published there"
+          else
+            npm publish ./dist/keeptrace-*.tgz
           fi

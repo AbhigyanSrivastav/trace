@@ -45,7 +45,8 @@ curl -fsSL https://github.com/keeptrace/trace/releases/latest/download/install.s
 With npm, which also works in Windows terminals other than Git Bash:
 
 ```sh
-npm install -g keeptrace && git trace install
+npm install -g keeptrace
+git trace install
 ```
 
 With Go:
@@ -55,7 +56,7 @@ go install github.com/keeptrace/trace/cmd/git-trace@latest
 git trace install
 ```
 
-Each way you get the `git trace` command, and the skill in `~/.claude/skills/trace` for Claude Code and `~/.agents/skills/trace` for Codex. Other agents that read `~/.agents/skills` can use it too. To upgrade, run the same command again. To remove the program and the skill, run `git trace uninstall`. If you used npm, also run `npm uninstall -g keeptrace`.
+Each way you get the `git trace` command, and the skill in `~/.claude/skills/trace` for Claude Code and `~/.agents/skills/trace` for Codex. Other agents that read `~/.agents/skills` can use it too. To upgrade, run the same commands again. To remove the program and the skill, run `git trace uninstall`. If you used npm, also run `npm uninstall -g keeptrace`.
 
 If you already have the program, you can also get only the skill, as a plugin or for other agents:
 
