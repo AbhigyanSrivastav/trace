@@ -46,43 +46,70 @@ func command(args []string) (code int) {
 		}
 	}()
 	switch {
-	case args[0] == "init" && len(args) == 1:
-		setup(open("."))
+	case args[0] == "install" && len(args) == 1:
+		install()
+	case args[0] == "uninstall" && len(args) == 1:
+		uninstall()
 	case args[0] == "history" && len(args) <= 2:
-		r := open(".")
-		// Show edits made since the last hook too, unless an agent is mid-step and will claim them.
-		if r.enabled() {
-			r.locked(func() {
-				if !r.othersBusy("") {
-					r.sweep(State{})
-				}
-			})
+		r, ok := open("")
+		if !ok {
+			panic("not inside a git repository")
 		}
+		if r.head() == "" {
+			fmt.Println("No changes recorded here yet.")
+			return 0
+		}
+		// Show edits made since the last hook too, unless an agent is mid-step and will claim them.
+		r.locked(func() {
+			if !r.othersBusy("") {
+				r.sweep(State{})
+			}
+		})
 		if len(args) == 2 {
 			fmt.Print(r.show("", "-n20", "-p", ref, "--", args[1]))
 		} else {
 			fmt.Print(r.show("", "-n20", "--name-status", ref))
 		}
-	case args[0] == "hook" && len(args) == 3:
-		if r := open(args[2]); r.enabled() {
-			r.hook(args[1], os.Stdin, os.Stdout)
-		}
+	case args[0] == "hook" && len(args) == 2:
+		hook(args[1], os.Stdin, os.Stdout)
 	default:
-		panic("usage: trace init | trace history [PATH]")
+		panic("usage: trace install | trace uninstall | trace history [PATH]")
 	}
 	return 0
 }
 
-func open(root string) repo {
-	r := repo{root: root}
-	r.root = r.must("", "rev-parse", "--show-toplevel")
+// open reports false where there is nothing to record.
+func open(dir string) (repo, bool) {
+	r := repo{root: dir}
+	root, err := r.git("", "rev-parse", "--show-toplevel")
+	if err != nil {
+		return r, false
+	}
+	// Some people keep dotfiles in a repo that spans their whole home folder.
+	if home, err := os.UserHomeDir(); err == nil && home == root {
+		return r, false
+	}
+	r.root = root
 	r.dir = r.must("", "rev-parse", "--path-format=absolute", "--git-path", "trace")
-	return r
+	return r, true
 }
 
-func (r repo) enabled() bool {
-	_, err := os.Stat(r.dir)
-	return err == nil
+// prepare makes a repo ready to record the first time an agent works in it.
+func (r repo) prepare() {
+	for _, d := range []string{"sessions", "results"} {
+		check(os.MkdirAll(filepath.Join(r.dir, d), 0700))
+	}
+	index := filepath.Join(r.dir, "index")
+	if _, err := os.Stat(index); os.IsNotExist(err) {
+		// Starting from git's own index saves rehashing every file.
+		if b, err := os.ReadFile(r.must("", "rev-parse", "--path-format=absolute", "--git-path", "index")); err == nil {
+			check(os.WriteFile(index, b, 0600))
+		}
+	}
+	// A snapshot that was killed leaves this behind, and git would refuse to run again.
+	if info, err := os.Stat(index + ".lock"); err == nil && time.Since(info.ModTime()) > 10*time.Minute {
+		check(os.Remove(index + ".lock"))
+	}
 }
 
 func (r repo) git(stdin string, args ...string) (string, error) {
@@ -119,15 +146,26 @@ func (r repo) locked(f func()) {
 	f()
 }
 
-func (r repo) hook(agent string, in io.Reader, out io.Writer) {
+func hook(agent string, in io.Reader, out io.Writer) {
 	var e struct {
 		Name    string `json:"hook_event_name"`
 		Session string `json:"session_id"`
 		Prompt  string `json:"prompt"`
 		Last    string `json:"last_assistant_message"`
+		Cwd     string `json:"cwd"`
 	}
 	check(json.NewDecoder(in).Decode(&e))
+	// Claude's cwd follows every cd, so use the folder the session started in.
+	if dir := os.Getenv("CLAUDE_PROJECT_DIR"); agent == "claude" && dir != "" {
+		e.Cwd = dir
+	}
+	r, ok := open(e.Cwd)
+	if !ok {
+		return
+	}
+	check(os.MkdirAll(r.dir, 0700))
 	r.locked(func() {
+		r.prepare()
 		file := filepath.Join(r.dir, "sessions", fmt.Sprintf("%x.json", sha256.Sum256([]byte(agent+e.Session))))
 		var s State
 		if b, err := os.ReadFile(file); err == nil {
@@ -334,88 +372,3 @@ func age(t time.Time) string {
 }
 
 func quote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
-
-func setup(r repo) {
-	for _, d := range []string{"sessions", "results"} {
-		check(os.MkdirAll(filepath.Join(r.dir, d), 0700))
-	}
-	index := filepath.Join(r.dir, "index")
-	if _, err := os.Stat(index); os.IsNotExist(err) {
-		// Starting from git's own index saves rehashing every file.
-		if b, err := os.ReadFile(r.must("", "rev-parse", "--path-format=absolute", "--git-path", "index")); err == nil {
-			check(os.WriteFile(index, b, 0600))
-		}
-	}
-	bin, err := os.Executable()
-	check(err)
-	for agent, file := range map[string]string{"claude": ".claude/settings.local.json", "codex": ".codex/hooks.json"} {
-		r.addHooks(agent, file, bin)
-	}
-	r.locked(func() { r.sweep(State{}) })
-	fmt.Println("Trace is recording changes in " + r.root)
-	fmt.Println("Claude Code: start a new session.")
-	fmt.Println("Codex: start it here, run /hooks and trust the Trace hooks. They do not run until you do.")
-}
-
-func (r repo) addHooks(agent, file, bin string) {
-	path := filepath.Join(r.root, file)
-	config := map[string]any{}
-	b, err := os.ReadFile(path)
-	if err == nil {
-		d := json.NewDecoder(bytes.NewReader(b))
-		d.UseNumber()
-		if err := d.Decode(&config); err != nil {
-			panic(path + " is not valid JSON, fix it and run init again")
-		}
-	} else if os.IsNotExist(err) {
-		// The file holds this machine's paths, so keep it out of commits.
-		exclude := r.must("", "rev-parse", "--path-format=absolute", "--git-path", "info/exclude")
-		check(os.MkdirAll(filepath.Dir(exclude), 0755))
-		f, err := os.OpenFile(exclude, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
-		check(err)
-		_, err = f.WriteString("\n/" + file + "\n")
-		check(err)
-		check(f.Close())
-	} else {
-		panic(err)
-	}
-	hooks, ok := config["hooks"].(map[string]any)
-	if !ok {
-		if config["hooks"] != nil {
-			panic(path + " has an unexpected hooks value")
-		}
-		hooks = map[string]any{}
-		config["hooks"] = hooks
-	}
-	tail := " hook " + agent + " " + quote(r.root)
-	events := []string{"SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "Stop"}
-	if agent == "claude" {
-		events = append(events, "PostToolUseFailure") // Codex reports failures as PostToolUse.
-	}
-	for _, event := range events {
-		groups, ok := hooks[event].([]any)
-		if !ok && hooks[event] != nil {
-			panic(path + " has an unexpected " + event + " value")
-		}
-		// Running init again replaces Trace's own hooks.
-		groups = slices.DeleteFunc(groups, func(g any) bool {
-			b, err := json.Marshal(g)
-			check(err)
-			t, err := json.Marshal(tail)
-			check(err)
-			return bytes.Contains(b, t[1:])
-		})
-		group := map[string]any{"hooks": []any{map[string]any{"type": "command", "command": quote(bin) + tail, "timeout": 30}}}
-		if strings.Contains(event, "ToolUse") {
-			group["matcher"] = toolMatcher
-		}
-		hooks[event] = append(groups, group)
-	}
-	var buf bytes.Buffer
-	enc := json.NewEncoder(&buf)
-	enc.SetEscapeHTML(false)
-	enc.SetIndent("", "  ")
-	check(enc.Encode(config))
-	check(os.MkdirAll(filepath.Dir(path), 0755))
-	check(os.WriteFile(path, buf.Bytes(), 0644))
-}

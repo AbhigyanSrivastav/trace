@@ -22,9 +22,13 @@ func newFixture(t *testing.T) fixture {
 	if out, err := exec.Command("git", "init", "-q").CombinedOutput(); err != nil {
 		t.Fatalf("%v %s", err, out)
 	}
-	f := fixture{t, open(".")}
+	t.Setenv("CLAUDE_PROJECT_DIR", "")
+	r, ok := open(dir)
+	if !ok {
+		t.Fatal("fixture is not a repo")
+	}
+	f := fixture{t, r}
 	f.write("old.txt", "one\n")
-	setup(f.r)
 	return f
 }
 func (f fixture) write(name, text string) {
@@ -39,10 +43,10 @@ func (f fixture) write(name, text string) {
 }
 func (f fixture) hook(agent, session, event, text string) string {
 	f.Helper()
-	in, _ := json.Marshal(map[string]any{"hook_event_name": event, "session_id": session, "prompt": text, "last_assistant_message": text,
+	in, _ := json.Marshal(map[string]any{"hook_event_name": event, "session_id": session, "prompt": text, "cwd": f.r.root, "last_assistant_message": text,
 		"tool_input": map[string]any{"command": []string{"any", "shape"}}})
 	var out bytes.Buffer
-	f.r.hook(agent, bytes.NewReader(in), &out)
+	hook(agent, bytes.NewReader(in), &out)
 	return out.String()
 }
 func (f fixture) has(got string, want ...string) {
@@ -94,7 +98,7 @@ func TestNextAgentSeesEveryChange(t *testing.T) {
 	f.has(f.r.show("", "-p", ref, "--", "second.txt"), "split the parser", "+formatted")
 
 	status, err := exec.Command("git", "status", "--short").Output()
-	if err != nil || strings.Contains(string(status), ".codex") || strings.Contains(string(status), "A ") {
+	if err != nil || strings.Contains(string(status), "A ") {
 		t.Fatalf("user's git state was touched: %v\n%s", err, status)
 	}
 }
@@ -125,25 +129,24 @@ func TestOpenSessionLearnsAboutOthers(t *testing.T) {
 	f.has(f.r.show("", "-n1", "--name-status", ref), "another agent was working")
 }
 
-func TestInitKeepsExistingSettings(t *testing.T) {
-	f := newFixture(t)
-	path := filepath.Join(f.r.root, ".claude/settings.local.json")
-	f.write(".claude/settings.local.json", `{"env":{"N":12345678901234567890},"hooks":{"Stop":[{"hooks":[{"type":"command","command":"mine && true"}]}]}}`)
-	setup(f.r)
-	setup(f.r)
-	b, err := os.ReadFile(path)
+func TestNothingToRecord(t *testing.T) {
+	t.Setenv("CLAUDE_PROJECT_DIR", "")
+	dir := t.TempDir()
+	var out bytes.Buffer
+	in := func() *strings.Reader {
+		return strings.NewReader(`{"hook_event_name":"SessionStart","session_id":"a","cwd":"` + dir + `"}`)
+	}
+	hook("codex", in(), &out) // Not a git repo.
+	if out, err := exec.Command("git", "init", "-q", dir).CombinedOutput(); err != nil {
+		t.Fatalf("%v %s", err, out)
+	}
+	real, err := filepath.EvalSymlinks(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.has(string(b), "mine && true", "12345678901234567890")
-	if n := strings.Count(string(b), "hook claude"); n != 6 {
-		t.Fatalf("want 6 Trace hooks, got %d\n%s", n, b)
+	t.Setenv("HOME", real)
+	hook("codex", in(), &out) // The home folder itself.
+	if _, err := os.Stat(filepath.Join(dir, ".git/trace")); err == nil || out.Len() > 0 {
+		t.Fatal("recorded something")
 	}
-	f.write(".claude/settings.local.json", "{broken")
-	defer func() {
-		if recover() == nil {
-			t.Fatal("overwrote an unreadable settings file")
-		}
-	}()
-	setup(f.r)
 }
