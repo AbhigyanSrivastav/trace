@@ -6,6 +6,18 @@
 
 When you move between Claude Code, Codex and your own editing, each one starts without knowing what the others did. Trace is a ledger they share. It works like Git, covers work that is not committed yet, and lets any agent pick up where another one stopped, even if that one ran out of credits halfway through a file.
 
+## Onboard your agent
+
+Paste this into Claude Code, Codex or another coding agent, and it sets Trace up for you:
+
+```text
+Set up Trace for me. Read https://keeptrace.dev/docs.md, install Trace if `git trace status` does not work, then follow that page whenever you change code in a Git repository.
+```
+
+To install it yourself, see [Install](#install).
+
+## What you get
+
 ```console
 $ git trace status
 Unfinished tasks

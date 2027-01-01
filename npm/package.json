@@ -1,9 +1,9 @@
 {
   "name": "keeptrace",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "description": "Git tracks what changed. Trace remembers why, so any AI coding agent can pick up where the last one stopped.",
   "license": "MIT",
-  "homepage": "https://github.com/keeptrace/trace",
+  "homepage": "https://keeptrace.dev",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/keeptrace/trace.git"
