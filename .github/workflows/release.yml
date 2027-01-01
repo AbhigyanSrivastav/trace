@@ -33,7 +33,7 @@ jobs:
           subject-path: |
             dist/*.tar.gz
             dist/*.tgz
-      - run: gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes dist/*.tar.gz dist/*.tgz dist/git-trace-plugin.zip dist/checksums.txt install.sh
+      - run: gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes dist/*.tar.gz dist/*.tgz dist/git-trace-plugin.zip dist/checksums.txt dist/install.sh
         env:
           GH_TOKEN: ${{ github.token }}
       # npm accepts this workflow without a token, but only for a package that already exists.
