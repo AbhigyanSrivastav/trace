@@ -1,7 +1,7 @@
 {
   "name": "trace",
   "owner": {
-    "name": "Abhigyan Srivastav"
+    "name": "Trace"
   },
   "description": "Trace, a shared record of agent work, built on Git",
   "plugins": [

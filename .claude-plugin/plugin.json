@@ -1,13 +1,13 @@
 {
   "name": "git-trace",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Records which agent changed what, for which request, and why, so that any coding agent can pick up where the last one stopped. Built on Git, and everything stays on your machine.",
   "author": {
-    "name": "Abhigyan Srivastav",
-    "url": "https://github.com/AbhigyanSrivastav"
+    "name": "Trace",
+    "url": "https://github.com/keeptrace"
   },
-  "homepage": "https://github.com/AbhigyanSrivastav/trace",
-  "repository": "https://github.com/AbhigyanSrivastav/trace",
+  "homepage": "https://github.com/keeptrace/trace",
+  "repository": "https://github.com/keeptrace/trace",
   "license": "MIT",
   "keywords": [
     "git",

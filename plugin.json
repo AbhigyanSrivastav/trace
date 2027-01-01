@@ -1,14 +1,14 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "git-trace",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Records which agent changed what, for which request, and why, so that any coding agent can pick up where the last one stopped. Built on Git, and everything stays on your machine.",
   "author": {
-    "name": "Abhigyan Srivastav",
-    "url": "https://github.com/AbhigyanSrivastav"
+    "name": "Trace",
+    "url": "https://github.com/keeptrace"
   },
-  "homepage": "https://github.com/AbhigyanSrivastav/trace",
-  "repository": "https://github.com/AbhigyanSrivastav/trace",
+  "homepage": "https://github.com/keeptrace/trace",
+  "repository": "https://github.com/keeptrace/trace",
   "license": "MIT",
   "keywords": [
     "git",
@@ -28,16 +28,16 @@
         "displayName": "Git Trace",
         "shortDescription": "See who changed what, and why",
         "longDescription": "Coding agents forget each other's work. Trace keeps a shared record of every request, each file changed for it, the reason, and what is still unfinished. Ask an agent to check your trace and start what's left, even days later or after another agent ran out of credits. It is for people who use coding agents in Git repositories. It needs the free, open-source git-trace program, which you install yourself from the project page. Records stay on your machine.",
-        "developerName": "Abhigyan Srivastav",
+        "developerName": "Trace",
         "category": "Developer Tools",
         "capabilities": [
           "Record changes and reasons",
           "Resume unfinished work",
           "Explain past changes"
         ],
-        "websiteURL": "https://github.com/AbhigyanSrivastav/trace",
-        "supportURL": "https://github.com/AbhigyanSrivastav/trace/issues",
-        "privacyPolicyURL": "https://github.com/AbhigyanSrivastav/trace/blob/main/SECURITY.md",
+        "websiteURL": "https://github.com/keeptrace/trace",
+        "supportURL": "https://github.com/keeptrace/trace/issues",
+        "privacyPolicyURL": "https://github.com/keeptrace/trace/blob/main/SECURITY.md",
         "defaultPrompt": [
           "Check my trace and start what's left.",
           "Who last changed this file, and why?",

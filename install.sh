@@ -4,7 +4,7 @@
 #   TRACE_BIN=DIR          install somewhere other than ~/.local/bin
 set -eu
 
-repo=https://github.com/AbhigyanSrivastav/trace
+repo=https://github.com/keeptrace/trace
 bin=${TRACE_BIN:-$HOME/.local/bin}
 if [ -n "${TRACE_VERSION:-}" ]; then
 	url=$repo/releases/download/$TRACE_VERSION

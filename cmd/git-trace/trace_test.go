@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/AbhigyanSrivastav/trace"
+	"github.com/keeptrace/trace"
 )
 
 type fixture struct {
