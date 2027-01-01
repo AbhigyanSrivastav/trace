@@ -18,5 +18,6 @@
     "provenance",
     "multi-agent"
   ],
-  "displayName": "Keeptrace"
+  "displayName": "Keeptrace",
+  "icon": "./.claude-plugin/icon.png"
 }
