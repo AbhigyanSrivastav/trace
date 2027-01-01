@@ -21,6 +21,12 @@ jobs:
           go-version-file: go.mod
       - run: go vet ./...
       - run: go test ./...
+      - name: The npm package installs and runs
+        shell: bash
+        run: |
+          scripts/build.sh v0.0.0-ci
+          npm install -g ./dist/keeptrace-0.0.0-ci.tgz
+          git trace version | grep -x "git-trace v0.0.0-ci"
       - if: matrix.os == 'ubuntu-latest'
         run: test -z "$(gofmt -l .)"
       - name: No compiled or other binary files

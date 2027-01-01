@@ -65,7 +65,9 @@ func uninstall(out view) {
 	}
 	self, err := os.Executable()
 	check(err)
-	if strings.HasPrefix(filepath.Base(self), "git-trace") {
+	if strings.Contains(filepath.ToSlash(self), "/node_modules/") {
+		fmt.Fprintln(out, "To remove the program, run npm uninstall -g keeptrace")
+	} else if strings.HasPrefix(filepath.Base(self), "git-trace") {
 		// Windows does not let a running program delete itself.
 		if err := os.Remove(self); err != nil {
 			fmt.Fprintln(out, "Delete this file to finish: "+self)

@@ -501,6 +501,18 @@ func TestNarrowTerminal(t *testing.T) {
 	}
 }
 
+// Claude's directory does not accept a skill that allows its own commands.
+func TestClaudePluginSkill(t *testing.T) {
+	b, err := os.ReadFile("../../claude-plugin/skills/trace/SKILL.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := regexp.MustCompile(`(?m)^allowed-tools:.*\r?\n`).ReplaceAllString(string(trace.Skill), "")
+	if string(b) != want {
+		t.Fatal("run: grep -v '^allowed-tools:' skills/trace/SKILL.md > claude-plugin/skills/trace/SKILL.md")
+	}
+}
+
 func TestInstall(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)

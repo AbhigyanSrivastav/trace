@@ -42,6 +42,12 @@ You need Git. On macOS, Linux, or Windows with Git Bash:
 curl -fsSL https://github.com/keeptrace/trace/releases/latest/download/install.sh | sh
 ```
 
+With npm, which also works in Windows terminals other than Git Bash:
+
+```sh
+npm install -g keeptrace && git trace install
+```
+
 With Go:
 
 ```sh
@@ -49,7 +55,7 @@ go install github.com/keeptrace/trace/cmd/git-trace@latest
 git trace install
 ```
 
-Either way you get the `git trace` command, and the skill in `~/.claude/skills/trace` for Claude Code and `~/.agents/skills/trace` for Codex. Other agents that read `~/.agents/skills` can use it too. To upgrade, run the same command again. To remove the program and the skill, run `git trace uninstall`.
+Each way you get the `git trace` command, and the skill in `~/.claude/skills/trace` for Claude Code and `~/.agents/skills/trace` for Codex. Other agents that read `~/.agents/skills` can use it too. To upgrade, run the same command again. To remove the program and the skill, run `git trace uninstall`. If you used npm, also run `npm uninstall -g keeptrace`.
 
 If you already have the program, you can also get only the skill, as a plugin or for other agents:
 
@@ -107,7 +113,7 @@ Issues and pull requests are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) explain
 
 ### Release
 
-Raise `version` in `plugin.json` and `.claude-plugin/plugin.json`, merge that, and push a matching tag such as `v0.1.0`. GitHub then tests, builds and publishes the release. It stops if the versions differ.
+Raise `version` in `plugin.json`, `.claude-plugin/plugin.json`, `claude-plugin/.claude-plugin/plugin.json` and `npm/package.json`, merge that, and push a matching tag such as `v0.1.0`. GitHub then tests, builds and publishes the release, on GitHub and npm. It stops if the versions differ.
 
 ## License
 
