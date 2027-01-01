@@ -16,7 +16,7 @@ allowed-tools: Bash(git trace *)
    Make one commit per logical change, as in git, and not one vague commit for everything. It finds the changed files itself. Add paths when several changes are waiting, to give each its own reason, or when it asks.
 3. With the last piece, close the task:
    `git trace commit --done -m "what" -m "why"`
-   Add `--pending "..."` only if follow-up work remains. If nothing is left to record, use `git trace done`.
+   Add `--pending "..."` only for work that another agent could pick up, not for the user's approval or a git commit. If nothing is left to record, use `git trace done`.
 
 Example:
 ```bash
@@ -25,7 +25,7 @@ git trace commit -m "Added refresh token rotation" -m "Prevent reuse of expired 
 npm test && git trace commit --done -m "Stored the token family" -m "Needed to spot reuse" --pending "Integration tests"
 ```
 
-**Continue earlier work:** run `git trace status`, then `git trace resume [TASK]` instead of start. Without an ID it takes the latest unfinished task, so tell the user which one. Run resume by itself and read its output before you edit, because the work may have moved on since you last looked. The earlier session has ended, so do not look for it. Files marked not recorded may be half written: read and finish them, then commit them by path, even if they turn out complete.
+**Continue earlier work:** run `git trace status`, then `git trace resume [TASK]` instead of start. Without an ID it takes the latest unfinished task, so tell the user which one. Run resume by itself and read its output before you edit, because the work may have moved on since you last looked. The earlier session has ended, so do not look for it. Files marked not recorded may be half written: read and finish them, then commit them by path, even if they turn out complete. When the pending work of a finished task turns out to be handled, clear the note with `git trace done --task ID`.
 
 **Look something up:** `git trace blame FILE` (who, why, pending), `git trace log [-p] [PATH]`, `git trace show COMMIT` (reasons behind a git commit).
 

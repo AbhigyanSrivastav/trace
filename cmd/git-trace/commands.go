@@ -360,8 +360,8 @@ func (r repo) status(everything bool, out view) {
 		section("Unfinished tasks")
 	}
 	for i, t := range open {
-		if out.pretty && i > 0 {
-			fmt.Fprintln(out)
+		if i > 0 {
+			out.apart()
 		}
 		out.task(t, 8)
 	}
@@ -380,8 +380,8 @@ func (r repo) status(everything bool, out view) {
 		section("Finished, with work left for later")
 	}
 	for i, t := range later {
-		if out.pretty && i > 0 {
-			fmt.Fprintln(out)
+		if i > 0 {
+			out.apart()
 		}
 		out.head(t, false, 300)
 	}
@@ -427,6 +427,18 @@ func (t Task) state() string {
 		return "done, follow-up pending"
 	}
 	return "done"
+}
+
+// label is the state in words for people: a task with a follow-up must not look just as done as one without.
+func (t Task) label() string {
+	switch state := t.state(); state {
+	case "done":
+		return "done · nothing left"
+	case "done, follow-up pending":
+		return "done · follow-up left"
+	default:
+		return state
+	}
 }
 
 // Child is the latest state of one file in a task.
@@ -481,7 +493,11 @@ func (r repo) blame(path string, out view) {
 	field := func(name, value string) {
 		switch {
 		case out.pretty:
-			out.field(2, strings.ToUpper(name[:1])+name[1:], value, map[string]string{"what": bold}[name])
+			show := out.field
+			if name == "lines" || name == "session" {
+				show = out.detail // Short facts, kept together below the status.
+			}
+			show(2, strings.ToUpper(name[:1])+name[1:], value, map[string]string{"what": bold}[name])
 		case value != "":
 			fmt.Fprintf(out, "%s: %s\n", name, value)
 		}
@@ -501,6 +517,9 @@ func (r repo) blame(path string, out view) {
 			continue
 		}
 		if n > 0 || out.pretty {
+			fmt.Fprintln(out)
+		}
+		if out.pretty && n > 0 {
 			fmt.Fprintln(out)
 		}
 		if out.pretty {
@@ -541,7 +560,11 @@ func (r repo) blame(path string, out view) {
 				}
 			}
 			field("related", list(with, 10))
-			field("task", t.ID+" ["+t.state()+"] "+clip(t.prompt, 200))
+			if out.pretty {
+				field("task", t.ID+" · "+t.label()+" · "+clip(t.prompt, 200))
+			} else {
+				field("task", t.ID+" ["+t.state()+"] "+clip(t.prompt, 200))
+			}
 			field("pending", clip(t.pending, 200))
 		}
 	}
@@ -572,8 +595,8 @@ func (r repo) log(o options, out view) {
 		if n++; n > o.count {
 			break
 		}
-		if out.pretty && n > 1 {
-			fmt.Fprintln(out)
+		if n > 1 {
+			out.apart()
 		}
 		out.record(e, 10)
 		if o.patch {

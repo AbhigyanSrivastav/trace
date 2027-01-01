@@ -96,13 +96,33 @@ func (v view) cell(label string, indent int, text, code string) {
 	}
 }
 
-// column is the width of the names of fields, so that their values line up.
-const column = 9
+// column is the width of the names of fields, so that their values line up. Narrow terminals need the room.
+func (v view) column() int {
+	if v.width < 60 {
+		return 9
+	}
+	return 11
+}
 
-// field prints a named value, such as the reason for a change. Empty values are left out.
+// field prints a named value, such as the reason for a change, with space above it. Empty values are left out.
 func (v view) field(indent int, name, value, code string) {
 	if value != "" {
-		v.row(strings.Repeat(" ", indent)+name, dim, indent+column, value, code)
+		fmt.Fprintln(v)
+		v.detail(indent, name, value, code)
+	}
+}
+
+// apart separates two tasks or records by more space than two fields have between them.
+func (v view) apart() {
+	if v.pretty {
+		fmt.Fprint(v, "\n\n")
+	}
+}
+
+// detail is a field without space above it, for short facts that belong together.
+func (v view) detail(indent int, name, value, code string) {
+	if value != "" {
+		v.row(strings.Repeat(" ", indent)+name, dim, indent+v.column(), value, code)
 	}
 }
 
@@ -127,8 +147,9 @@ func (v view) files(indent int, files []File, n int) {
 	if len(files) == 1 {
 		name = "File"
 	}
-	margin := strings.Repeat(" ", indent) + v.paint(dim, name) + strings.Repeat(" ", column-len(name))
-	indent += column
+	fmt.Fprintln(v)
+	margin := strings.Repeat(" ", indent) + v.paint(dim, name) + strings.Repeat(" ", v.column()-len(name))
+	indent += v.column()
 	shown := files[:min(n, len(files))]
 	longest := 0
 	for _, f := range shown {
@@ -230,7 +251,7 @@ func (v view) group(g group, agent string, n int) {
 	}
 	symbol, code := mark(g.state)
 	if g.state == "done" {
-		v.cell("  "+v.paint(code, symbol)+" "+v.paint(dim, "What")+strings.Repeat(" ", column-4), 4+column, first.What, "")
+		v.cell("  "+v.paint(code, symbol)+" "+v.paint(dim, "What")+strings.Repeat(" ", v.column()-4), 4+v.column(), first.What, "")
 	} else {
 		v.row("  "+symbol, code, 4, strings.ToUpper(g.state[:1])+g.state[1:], code)
 		if first.What != "" {
@@ -251,6 +272,7 @@ func (v view) changes(children []Child, agent string, n int) {
 			fmt.Fprintln(v)
 			if i == 0 {
 				v.title("  Changes")
+				fmt.Fprintln(v)
 			}
 		}
 		v.group(g, agent, n)
@@ -281,7 +303,7 @@ func (v view) head(t *Task, plan bool, long int) {
 		return
 	}
 	symbol, code := mark(t.state())
-	v.row(symbol+" Task "+t.ID, code, 15, strings.TrimSuffix(t.state(), ", follow-up pending")+" · "+t.agent+" · "+age(t.active), dim)
+	v.row(symbol+" Task "+t.ID, code, 15, t.label()+" · "+t.agent+" · "+age(t.active), dim)
 	v.field(4, "Request", prompt, bold)
 	if plan {
 		v.field(4, "Plan", intent, "")

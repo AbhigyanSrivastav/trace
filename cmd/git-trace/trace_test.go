@@ -474,16 +474,16 @@ func TestTerminal(t *testing.T) {
 	f.has(f.trace("log"), "and 2 more")
 	var text bytes.Buffer
 	run([]string{"status"}, view{Writer: &text, pretty: true, color: true, width: 80})
-	f.has(text.String(), "\x1b[32m✓\x1b[0m \x1b[2mWhat\x1b[0m     One reason", "Not started", "In progress, not recorded", "and 4 more")
+	f.has(text.String(), "\x1b[32m✓\x1b[0m \x1b[2mWhat\x1b[0m       One reason", "Not started", "In progress, not recorded", "and 4 more")
 	text.Reset()
 	run([]string{"log"}, view{Writer: &text, pretty: true, width: 100})
-	f.has(text.String(), "\n  What     One reason\n  Why      a long request", "\n  Files    some/")
+	f.has(text.String(), "\n\n  What       One reason\n\n  Why        a long request", "\n\n  Files      some/")
 	text.Reset()
 	run([]string{"status"}, view{Writer: &text, pretty: true, width: 80})
-	f.has(text.String(), "\n    Request  a long", "\n    Plan     a long", "\n    Pending  a long")
+	f.has(text.String(), "\n\n    Request    a long", "\n\n    Plan       a long", "\n\n    Pending    a long")
 	text.Reset()
 	run([]string{"show", id}, view{Writer: &text, pretty: true, width: 80})
-	f.has(text.String(), "\n\n  Changes\n  ✓ What     One reason")
+	f.has(text.String(), "\n\n  Changes\n\n  ✓ What       One reason")
 	if strings.Count(text.String(), "Changes\n") != 1 {
 		t.Fatalf("one heading per task:\n%s", text.String())
 	}
@@ -494,7 +494,27 @@ func TestTerminal(t *testing.T) {
 	f.has(text.String(), "git trace resume "+id, "git trace show "+id)
 	text.Reset()
 	run([]string{"start", "-m", "Another"}, view{Writer: &text, pretty: true, width: 80})
-	f.has(text.String(), "\n    Request  Another", "instead:\n  git trace resume "+id)
+	f.has(text.String(), "\n\n    Request    Another", "instead:\n  git trace resume "+id)
+}
+
+// For people, a finished task says whether anything is left. Clearing the note is enough to change that.
+func TestFinishedTaskSaysWhatIsLeft(t *testing.T) {
+	f := newFixture(t)
+	f.as("claude-code", "1")
+	id, _ := f.start("first")
+	f.write("a.txt", "x\n")
+	f.trace("commit", "--done", "-m", "A", "-m", "Asked", "--pending", "tests")
+	show := func(args ...string) string {
+		var text bytes.Buffer
+		run(args, view{Writer: &text, pretty: true, width: 80})
+		return text.String()
+	}
+	f.has(show("show", id), "done · follow-up left", "Pending    tests")
+	f.has(show("blame", "a.txt"), id+" · done · follow-up left")
+	f.as("codex", "2")
+	f.trace("done", "--task", id)
+	f.has(show("show", id), "done · nothing left", "claude-code")
+	f.lacks(show("show", id), "Pending")
 }
 
 // A change that nobody explained has no task, so there is no ID to suggest.

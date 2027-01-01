@@ -25,20 +25,27 @@ $ git trace status
 Unfinished tasks
 
 ! Task 7f3a01  interrupted · claude-code · 2 days ago
-    Request  Users stay logged in after logout
-    Plan     Rotate refresh tokens, reject old ones
+
+    Request    Users stay logged in after logout
+
+    Plan       Rotate refresh tokens, reject old ones
 
   Changes
-  ✓ What     Added refresh token rotation
-    Why      Prevent reuse of expired sessions
-    Files    src/auth.test.ts    +41
-             src/auth.ts         +24     -3
+
+  ✓ What       Added refresh token rotation
+
+    Why        Prevent reuse of expired sessions
+
+    Files      src/auth.test.ts    +41
+               src/auth.ts         +24     -3
 
   ! Interrupted, not recorded
-    File     src/token.ts
+
+    File       src/token.ts
 
   ○ Not started
-    File     src/session.ts
+
+    File       src/session.ts
 
 git trace resume 7f3a01  continue this task
 git trace show 7f3a01    see its files and reasons
