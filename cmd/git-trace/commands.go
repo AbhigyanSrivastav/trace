@@ -28,11 +28,29 @@ func (r repo) identity(agent string) (name, session string) {
 		return "codex", codex
 	case claude != "" || os.Getenv("CLAUDECODE") != "":
 		return "claude-code", claude
+	case os.Getenv("OPENCODE") != "":
+		return "opencode", os.Getenv("OPENCODE_SESSION_ID")
+	case os.Getenv("GEMINI_CLI") != "":
+		return "gemini-cli", ""
+	case os.Getenv("CURSOR_AGENT") != "":
+		return "cursor", ""
+	case os.Getenv("AI_AGENT") != "": // Other agents give their name here.
+		return clip(os.Getenv("AI_AGENT"), 40), ""
+	case !person():
+		return "unknown", "" // Probably an agent that Trace does not know. Never use the person's name for it.
 	}
 	if name, err := r.run(false, "", "config", "--get", "user.name"); err == nil && name != "" {
 		return name, ""
 	}
 	return "someone", ""
+}
+
+// person reports whether someone typed the command in a terminal. Agents mostly run commands without one.
+var person = func() bool {
+	return slices.ContainsFunc([]*os.File{os.Stdin, os.Stdout, os.Stderr}, func(f *os.File) bool {
+		_, _, ok := terminalSize(f)
+		return ok
+	})
 }
 
 func (r repo) start(o options, out view) {

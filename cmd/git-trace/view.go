@@ -28,10 +28,13 @@ const (
 	cyan   = "36"
 )
 
+// agentVariables are set in the commands that agents run.
+var agentVariables = []string{"CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", "CODEX_SANDBOX", "OPENCODE", "GEMINI_CLI", "CURSOR_AGENT", "AI_AGENT"}
+
 // terminal describes standard output.
 func terminal() view {
 	out := view{Writer: os.Stdout}
-	for _, name := range []string{"CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", "CODEX_SANDBOX"} {
+	for _, name := range agentVariables {
 		if os.Getenv(name) != "" {
 			return out // Some agents run commands in a terminal of their own.
 		}

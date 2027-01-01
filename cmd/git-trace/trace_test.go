@@ -36,9 +36,12 @@ func newFixture(t *testing.T) fixture {
 // as sets who runs the next commands. No agent means a person.
 func (f fixture) as(agent, session string) {
 	f.Helper()
-	for _, name := range []string{"CLAUDE_CODE_SESSION_ID", "CLAUDECODE", "CODEX_THREAD_ID", "CODEX_SANDBOX"} {
+	for _, name := range agentVariables {
 		f.Setenv(name, "")
 	}
+	before := person
+	person = func() bool { return true }
+	f.Cleanup(func() { person = before })
 	switch agent {
 	case "claude-code":
 		f.Setenv("CLAUDE_CODE_SESSION_ID", session)
@@ -189,6 +192,27 @@ func TestPerson(t *testing.T) {
 	f.write("new.txt", "y\n")
 	f.has(f.trace("commit", "--agent", "cursor", "--done", "-m", "Y"), "new.txt")
 	f.has(f.trace("log", "-n", "1"), "cursor")
+}
+
+// An agent must never be recorded under the person's name.
+func TestAgentIsNotThePerson(t *testing.T) {
+	f := newFixture(t)
+	for i, c := range []struct{ variable, value, want string }{
+		{"OPENCODE", "1", "opencode"},
+		{"GEMINI_CLI", "1", "gemini-cli"},
+		{"CURSOR_AGENT", "1", "cursor"},
+		{"AI_AGENT", "new-agent", "new-agent"},
+		{"AI_AGENT", "", "unknown"}, // No terminal, and nothing known about it.
+	} {
+		f.as("", "")
+		person = func() bool { return false }
+		f.Setenv(c.variable, c.value)
+		f.write("old.txt", fmt.Sprintln("version", i))
+		f.trace("commit", "-m", "Change", "-m", "Asked")
+		out := f.trace("blame", "old.txt:1")
+		f.has(out, "by: "+c.want+" · ")
+		f.lacks(out, "Dana")
+	}
 }
 
 // Someone tries it in a repo they have just created.

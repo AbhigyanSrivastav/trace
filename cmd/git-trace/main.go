@@ -40,7 +40,7 @@ Options
   --done                       With commit: also close the task
   --pending TEXT               With start, commit or done: what is left for later
   --task ID                    Use this task, when you have several open
-  --agent NAME                 Who you are, if not Claude Code, Codex or a person
+  --agent NAME                 Who you are, if Trace does not detect your agent
   --all                        With status: every finished task
   -n N                         With log: how many records, 20 by default
 `
