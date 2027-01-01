@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -511,7 +512,7 @@ func TestDoneMeansNothingLeft(t *testing.T) {
 	f.has(pretty("commit", "-m", "A", "-m", "Asked"), "● Task "+id+"  in progress · change recorded")
 	f.write("a.txt", "y\n")
 	f.has(pretty("commit", "--done", "-m", "B", "-m", "Asked", "--pending", "tests"), "○ Task "+id+"  work left · change recorded", "Pending    tests")
-	for _, args := range [][]string{{"status"}, {"show", id}, {"blame", "a.txt"}, {"done", "--task", id, "--pending", "tests"}} {
+	for _, args := range [][]string{{"status"}, {"show", id}, {"blame", "a.txt:1"}, {"done", "--task", id, "--pending", "tests"}} {
 		out := pretty(args...)
 		f.has(out, "work left", "tests")
 		f.lacks(out, "done", "Done", "✓", "inished task ")
@@ -576,6 +577,53 @@ func TestChangesGroupedByTask(t *testing.T) {
 }
 
 // A change that nobody explained has no task, so there is no ID to suggest.
+func TestLineBlame(t *testing.T) {
+	f := newFixture(t)
+	f.write("old.txt", "one\ntwo\nthree\nfour\nfive\n")
+	f.commit("base", "old.txt")
+	f.as("codex", "1")
+	// Without an open task, each record opens its own.
+	f.write("old.txt", "ONE\ntwo\nthree\nfour\nfive\n")
+	f.trace("commit", "-m", "First line", "-m", "Reason one", "old.txt")
+	f.write("old.txt", "ONE\ntwo\n\tTHREE\nfour\nfive\n")
+	f.trace("commit", "-m", "Third line", "-m", "Reason three", "old.txt")
+	f.commit("both", "old.txt")
+	f.has(f.trace("show", "HEAD"), "First line. Why: Reason one", "Third line. Why: Reason three")
+	// A record keeps its own diff, and its start entry has none.
+	f.has(f.trace("log", "-p"), "+ONE", "+\tTHREE")
+
+	f.has(f.trace("blame", "old.txt:1"), "line 1: ONE", "by: codex", "what: First line", "why: Reason one", "request: First line")
+	f.has(f.trace("blame", "old.txt:2"), "from before Trace")
+	f.has(f.trace("blame", "old.txt:3"), "what: Third line", "why: Reason three")
+	f.fails("old.txt has 5 lines", "blame", "old.txt:6")
+	f.lacks(f.trace("blame", "old.txt"), "line 1") // Agents keep the short history of the file.
+
+	f.write("old.txt", "ONE\ntwo\n\tTHREE\nFOUR\nfive\n")
+	f.has(f.trace("blame", "old.txt:4"), "changed now, not recorded yet")
+	f.start("something else") // Keeps the change apart, without a reason.
+	f.has(f.trace("blame", "old.txt:4"), "not recorded, author unknown")
+	f.trace("commit", "--done", "-m", "Fourth line", "-m", "Explained later", "old.txt")
+	f.has(f.trace("blame", "old.txt:4"), "what: Fourth line", "why: Explained later")
+
+	f.remove("old.txt")
+	f.write("new.txt", "ONE\ntwo\n\tTHREE\nFOUR\nfive\n")
+	f.trace("commit", "-m", "Rename", "-m", "Better name", "old.txt", "new.txt")
+	f.has(f.trace("blame", "new.txt:1"), "what: First line")
+	f.has(f.trace("blame", "new.txt:2"), "from before Trace")
+	f.has(f.trace("blame", "old.txt"), "what: Rename") // A deleted file has no lines, but a history.
+
+	var text bytes.Buffer
+	run([]string{"blame", "new.txt"}, view{Writer: &text, pretty: true, width: 60})
+	f.has(text.String(), "Line 1  codex", "Why        Reason one", "  1  ONE", "  3      THREE", "as in new.txt:12")
+	if runtime.GOOS == "windows" {
+		return // File names cannot contain a colon there.
+	}
+	// A file whose name ends like a line number is still a file.
+	f.write("notes:7", "x\n")
+	f.trace("commit", "-m", "Notes", "-m", "Needed", "notes:7")
+	f.has(f.trace("blame", "notes:7"), "file: notes:7")
+}
+
 func TestNoTaskToSuggest(t *testing.T) {
 	f := newFixture(t)
 	f.trace("start", "-m", "first")

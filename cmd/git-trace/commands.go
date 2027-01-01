@@ -243,7 +243,7 @@ func (r repo) record(o options, out view) {
 	if t == nil {
 		// A commit without a task is a small task of its own.
 		e.Task = newID()
-		r.commit(Entry{Kind: "start", Task: e.Task, Agent: e.Agent, Session: e.Session, Prompt: file.What})
+		r.begin(Entry{Kind: "start", Task: e.Task, Agent: e.Agent, Session: e.Session, Prompt: file.What})
 	}
 	if o.done || t == nil {
 		e.Kind = "done"
@@ -511,8 +511,21 @@ func (t Task) children(every bool) (out []Child) {
 }
 
 func (r repo) blame(path string, out view) {
-	history := r.history()
+	path, number := target(path)
 	rel, n, commit := r.rel(path), 0, ""
+	// People see every line. Agents get a short history of the file, unless they ask for a line.
+	if out.pretty || number > 0 {
+		if all, ok := r.lines(rel); ok && number > 0 {
+			r.explain(rel, all, number, out)
+			return
+		} else if ok {
+			out.annotate(rel, all)
+			return
+		} else if number > 0 {
+			fail("no recorded lines in %s", rel)
+		}
+	}
+	history := r.history()
 	all := tasks(history)
 	field := func(name, value string) {
 		switch {
@@ -621,9 +634,7 @@ func (r repo) log(o options, out view) {
 	if len(entries) == 0 {
 		fmt.Fprintln(out, "No recorded changes.")
 	}
-	patch := func(e Entry) string {
-		return r.own(append([]string{"show", "--format=", out.colors(), "--no-ext-diff", "--no-renames", e.commit, "--"}, specs...)...)
-	}
+	patch := func(e Entry) string { return r.patch(e, out.colors(), specs...) }
 	if !out.pretty {
 		for _, e := range entries {
 			out.record(e, 10)

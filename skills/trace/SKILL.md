@@ -27,7 +27,7 @@ npm test && git trace commit --done -m "Stored the token family" -m "Needed to s
 
 **Continue earlier work:** run `git trace status`, then `git trace resume [TASK]` instead of start. Without an ID it takes the latest unfinished task, so tell the user which one. Run resume by itself and read its output before you edit, because the work may have moved on since you last looked. The earlier session has ended, so do not look for it. Files marked not recorded may be half written: read and finish them, then commit them by path, even if they turn out complete. When a task shows `work left` but that work turns out to be handled, run `git trace done --task ID`.
 
-**Look something up:** `git trace blame FILE` (who, why, pending), `git trace log [-p] [PATH]`, `git trace show COMMIT` (reasons behind a git commit).
+**Look something up:** `git trace blame FILE[:LINE]` (who, why, pending), `git trace log [-p] [PATH]`, `git trace show COMMIT` (reasons behind a git commit).
 
 Claude Code and Codex are detected. Other agents add `--agent NAME`. If several tasks are open, for example with subagents, add `--task ID`.
 

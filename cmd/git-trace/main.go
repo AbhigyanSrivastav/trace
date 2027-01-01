@@ -21,7 +21,7 @@ Look
   git trace log [PATH...]      Recorded changes, newest first. -p adds the diffs
   git trace show [COMMIT]      Why a git commit was made. Also takes a task ID
   git trace diff [PATH...]     Changes that are not recorded yet
-  git trace blame FILE         Who last changed a file, what, and why
+  git trace blame FILE[:LINE]  Who changed each line, or one line, and why
 
 Record
   git trace commit -m WHAT -m WHY [PATH...]
@@ -177,7 +177,7 @@ func run(args []string, out view) {
 		read(func(r repo) { r.diff(o.args, out) })
 	case "blame":
 		if len(o.args) != 1 {
-			fail("blame needs one file: git trace blame FILE")
+			fail("blame needs one file: git trace blame FILE or FILE:LINE")
 		}
 		read(func(r repo) { r.blame(o.args[0], out) })
 	case "start":

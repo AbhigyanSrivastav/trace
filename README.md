@@ -118,7 +118,8 @@ Or use it yourself:
 | `git trace log [-p] [PATH]` | Lists recorded changes under the task they belong to, with diffs if you add `-p` |
 | `git trace show [COMMIT]` | Shows the requests and reasons behind a Git commit |
 | `git trace diff [PATH]` | Shows changes that are not recorded yet |
-| `git trace blame FILE` | Shows who last changed a file, what, why, and in which commit |
+| `git trace blame FILE` | Shows who changed each line, what, and why |
+| `git trace blame FILE:12` | Shows the same for one line, with the request behind it |
 | `git trace commit -m WHAT -m WHY` | Records your own changes |
 
 Git has no notion of a task, so Trace adds `start`, `resume` and `done`. Run `git trace help` for all options. In a terminal, output has colours and opens in your Git pager when it is long. Agents and scripts get a plain, shorter form. `NO_COLOR` and Git's `color.ui` turn colours off. Use `git trace help` rather than `git trace --help`, which Git turns into a search for a manual page.
@@ -147,7 +148,7 @@ Reasons are matched to your commits by file content, so they survive amend, reba
 - If a file was edited again before you committed it, or only part of it was staged, `git trace show` says that no recorded reason matches.
 - A task is called interrupted after 30 minutes without activity. Trace cannot see whether its agent is still running.
 - With several open tasks, `git trace commit` without paths only records files that the task planned, and lists the rest.
-- `git trace blame` works per file, not per line.
+- `git trace blame` shows lines to people. An agent gets a short history of the file, which costs less, unless it names a line.
 
 ## Privacy
 
