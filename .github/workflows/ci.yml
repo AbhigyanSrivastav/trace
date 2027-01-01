@@ -25,8 +25,10 @@ jobs:
         shell: bash
         run: |
           scripts/build.sh v0.0.0-ci
-          npm install -g ./dist/keeptrace-0.0.0-ci.tgz
+          export KEEPTRACE_PACKAGE=./dist/keeptrace-0.0.0-ci.tgz
+          npx --yes --package "$KEEPTRACE_PACKAGE" keeptrace
           git trace version | grep -x "git-trace v0.0.0-ci"
+          grep -q "name: trace" ~/.claude/skills/trace/SKILL.md ~/.agents/skills/trace/SKILL.md
       - if: matrix.os == 'ubuntu-latest'
         run: test -z "$(gofmt -l .)"
       - name: No compiled or other binary files, except the plugin icon

@@ -8,7 +8,7 @@ mkdir dist
 # The npm package holds every build, so that installing it runs and downloads nothing else.
 mkdir -p dist/npm/bin
 sed "s/\"version\": \".*\"/\"version\": \"${version#v}\"/" npm/package.json >dist/npm/package.json
-cp npm/git-trace.js README.md LICENSE dist/npm/
+cp npm/git-trace.js npm/setup.js README.md LICENSE dist/npm/
 for target in darwin/amd64 darwin/arm64 linux/amd64 linux/arm64 windows/amd64 windows/arm64; do
 	os=${target%/*} arch=${target#*/}
 	name=git-trace

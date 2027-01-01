@@ -59,16 +59,15 @@ Trace is one small program plus a skill that teaches agents to use it. There is 
 
 ## Install
 
-You need Git. With npm, on macOS, Linux and Windows:
+You need Git. With Node.js, on macOS, Linux and Windows:
 
 ```sh
-npm install -g keeptrace
-git trace install
+npx keeptrace
 ```
 
-Keep the `-g`, because `npm i keeptrace` alone adds Trace to one project and Git does not find it as `git trace`.
+This installs the `git trace` command with npm and adds the skill that teaches Claude Code and Codex to use it. `npm i keeptrace` alone cannot do that, because it only adds Trace to one project and npm blocks setup scripts.
 
-Without npm, on macOS, Linux, or Windows with Git Bash:
+Without Node.js, on macOS, Linux, or Windows with Git Bash:
 
 ```sh
 curl -fsSL https://github.com/keeptrace/trace/releases/latest/download/install.sh | sh
@@ -81,7 +80,7 @@ go install github.com/keeptrace/trace/cmd/git-trace@latest
 git trace install
 ```
 
-Each way you get the `git trace` command, and the skill in `~/.claude/skills/trace` for Claude Code and `~/.agents/skills/trace` for Codex. [Cursor](https://cursor.com/docs/context/skills) and other agents that read `~/.agents/skills` can find it there too, but only Claude Code and Codex are tested. To upgrade, run the same commands again. To remove the program and the skill, run `git trace uninstall`. If you used npm, also run `npm uninstall -g keeptrace`.
+Each way you get the `git trace` command, and the skill in `~/.claude/skills/trace` for Claude Code and `~/.agents/skills/trace` for Codex. [Cursor](https://cursor.com/docs/context/skills) and other agents that read `~/.agents/skills` can find it there too, but only Claude Code and Codex are tested. To upgrade, run the same commands again. To remove the program and the skill, run `git trace uninstall`. If you used `npx keeptrace`, also run `npm uninstall -g keeptrace`.
 
 If you already have the program, you can also get only the skill, as a plugin or for other agents:
 

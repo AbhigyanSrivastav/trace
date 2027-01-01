@@ -27,10 +27,12 @@
     "developer-tools"
   ],
   "bin": {
-    "git-trace": "git-trace.js"
+    "git-trace": "git-trace.js",
+    "keeptrace": "setup.js"
   },
   "files": [
     "git-trace.js",
+    "setup.js",
     "bin"
   ],
   "os": [
