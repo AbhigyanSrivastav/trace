@@ -1,4 +1,44 @@
-# Trace — bidirectional Claude Code and Codex handoffs
+# Trace
+
+Trace records every change coding agents make in a repo, so the next agent can see who changed what and why, even days later and even if nothing was committed.
+
+## Use it
+
+```bash
+go build -o bin/trace .
+```
+
+In the repo you want recorded, run that binary by its full path, because macOS already has an unrelated `/usr/bin/trace`:
+
+```bash
+/path/to/bin/trace init
+```
+
+Then start a new Claude Code session. In Codex, run `/hooks` once and trust the Trace hooks. Codex skips them until you do.
+
+- **Automatic:** a new session starts with the last five recorded turns. A session that is already open is told what others changed when you send it the next prompt.
+- **On demand:** `trace history` lists the last 20 turns, and `trace history PATH` shows the diffs for a file or folder.
+
+## How it works
+
+`trace init` adds hooks to `.claude/settings.local.json` and `.codex/hooks.json` in this repo only. Before and after each agent step, Trace snapshots the working tree through its own git index. If something changed, it commits the snapshot to the local ref `refs/worktree/trace`, with the agent and your prompt as the message. One turn is one entry. Your branches, index and commits are not touched, and a normal `git push` does not send the ref.
+
+Because it compares the files themselves, it covers new, rewritten and deleted files of any size, including changes made by shell commands. Changes made between agent steps are kept too, marked as not by a recorded agent step.
+
+## Limits
+
+- Files ignored by git are not recorded, and neither are `.env*`, `*.pem` and `*.key`. Prompts, the agents' closing messages and file contents are stored in plain text under `.git`.
+- The history stays on this machine and in this checkout. Clones and other worktrees do not see it.
+- If two agents work at the same moment, the entry says that authorship may be mixed.
+- If you edit a file by hand during a turn that already changed it, the edit counts as the agent's.
+- Each hook scans the working tree. It took about 0.2 seconds with 20,000 files.
+- Moving the repo or the binary means running `trace init` again.
+
+To stop recording, remove the Trace hooks from those two files.
+
+# Earlier experiment: blocking and merging simultaneous edits
+
+`trace init` does not turn this on. It is the original prototype in `main.go`, for an explicit list of files of at most 8 KiB.
 
 Run `go test -v ./...` and `go vet ./...` here. Uses the Go standard library and the installed Git CLI.
 
