@@ -112,6 +112,34 @@ func (v view) field(indent int, name, value, code string) {
 	}
 }
 
+// line draws the line of a timeline down the left side of what print writes. Its first line can be a point on it.
+func (v view) line(point string, print func(view)) {
+	var text bytes.Buffer
+	inner := v
+	inner.Writer = &text
+	print(inner)
+	for _, s := range strings.SplitAfter(text.String(), "\n") {
+		mark := "│"
+		if point != "" {
+			mark, point = point, ""
+		}
+		code := ""
+		if strings.HasPrefix(s, "\x1b[") { // The space that the mark replaces comes after the colour.
+			end := strings.Index(s, "m") + 1
+			code, s = s[:end], s[end:]
+		}
+		switch {
+		case s == "\n":
+			s = v.paint(dim, mark) + s
+		case strings.HasPrefix(s, " "):
+			s = v.paint(dim, mark) + code + s[1:]
+		default:
+			s = code + s // The sign of a task, or nothing.
+		}
+		fmt.Fprint(v, s)
+	}
+}
+
 // apart separates two tasks or records by more space than two fields have between them.
 func (v view) apart() {
 	if v.pretty {

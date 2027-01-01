@@ -477,7 +477,7 @@ func TestTerminal(t *testing.T) {
 	f.has(text.String(), "\x1b[2m    What\x1b[0m       One reason", "Not started", "In progress, not recorded", "and 4 more")
 	text.Reset()
 	run([]string{"log"}, view{Writer: &text, pretty: true, width: 100})
-	f.has(text.String(), "● Task "+id+"  in progress", "\n\n  Change  ", "\n\n    What       One reason\n\n    Why        a long request", "\n\n    Files      some/")
+	f.has(text.String(), "● Task "+id+"  in progress", "\n│\n├ Change  ", "\n│\n│   What       One reason\n│\n│   Why        a long request", "\n│\n│   Files      some/")
 	text.Reset()
 	run([]string{"status"}, view{Writer: &text, pretty: true, width: 80})
 	f.has(text.String(), "\n\n    Request    a long", "\n\n    Plan       a long", "\n\n    Pending    a long")
@@ -552,7 +552,17 @@ func TestChangesGroupedByTask(t *testing.T) {
 			at += i + len(part)
 		}
 	}
-	inOrder(pretty("log"), "○ Task "+second, "Change  ", "Three", "✓ Task "+first, "Change 2 of 2", "Two", "Change 1 of 2", "One")
+	inOrder(pretty("log"), "○ Task "+second, "Change  ", "Three", "│ Moments earlier", "✓ Task "+first, "├ Change 2 of 2", "Two", "├ Change 1 of 2", "One")
+	for _, line := range strings.Split(strings.TrimSpace(pretty("log", "-p")), "\n") {
+		if !strings.ContainsAny(line[:min(len(line), 3)], "│├○✓") {
+			t.Fatalf("the line of time is broken at %q", line)
+		}
+	}
+	for d, want := range map[time.Duration]string{time.Second: "Moments", time.Minute: "1 minute", 47 * time.Hour: "47 hours", 72 * time.Hour: "3 days"} {
+		if got := gap(d); got != want {
+			t.Fatalf("%s: %s", d, got)
+		}
+	}
 	if n := strings.Count(pretty("log"), "first request"); n != 1 {
 		t.Fatalf("request shown %d times", n)
 	}

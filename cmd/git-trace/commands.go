@@ -621,22 +621,23 @@ func (r repo) log(o options, out view) {
 	if len(entries) == 0 {
 		fmt.Fprintln(out, "No recorded changes.")
 	}
-	patch := func(e Entry) {
-		if o.patch {
-			fmt.Fprintln(out)
-			fmt.Fprintln(out, r.own(append([]string{"show", "--format=", out.colors(), "--no-ext-diff", "--no-renames", e.commit, "--"}, specs...)...))
-		}
+	patch := func(e Entry) string {
+		return r.own(append([]string{"show", "--format=", out.colors(), "--no-ext-diff", "--no-renames", e.commit, "--"}, specs...)...)
 	}
 	if !out.pretty {
 		for _, e := range entries {
 			out.record(e, 10)
-			patch(e)
+			if o.patch {
+				fmt.Fprintln(out)
+				fmt.Fprintln(out, patch(e))
+			}
 		}
 		return
 	}
 	// People see each request once, with its changes below it.
 	all := tasks(history)
 	shown := map[string]bool{}
+	var later time.Time
 	for i, e := range entries {
 		id := e.owner()
 		if id != "" && shown[id] {
@@ -644,20 +645,32 @@ func (r repo) log(o options, out view) {
 		}
 		shown[id] = true
 		if i > 0 {
-			out.apart()
+			out.line("", func(v view) {
+				fmt.Fprintln(v)
+				v.hint("  " + gap(later.Sub(e.time)) + " earlier")
+				fmt.Fprintln(v)
+			})
+		}
+		later = e.time
+		diff := func(v view, e Entry) {
+			if o.patch {
+				fmt.Fprintln(v, "\n  "+strings.ReplaceAll(patch(e), "\n", "\n  "))
+			}
 		}
 		if id == "" {
-			out.record(e, 10)
-			patch(e)
+			out.line("", func(v view) { v.record(e, 10); diff(v, e) })
 			continue
 		}
 		t := find(all, id)
-		out.head(t, false, 300)
+		out.line("", func(v view) { v.head(t, false, 300); fmt.Fprintln(v) })
+		last := true
 		for _, e := range entries[i:] {
 			if e.owner() == id {
-				fmt.Fprintln(out)
-				out.change(t, e, 10)
-				patch(e)
+				if !last {
+					out.line("", func(v view) { fmt.Fprintln(v) })
+				}
+				last = false
+				out.line("├", func(v view) { v.change(t, e, 10); diff(v, e) })
 			}
 		}
 	}
@@ -818,6 +831,23 @@ func clip(s string, n int) string {
 		return string(r[:n]) + "…"
 	}
 	return s
+}
+
+// gap says how much time lies between two records.
+func gap(d time.Duration) string {
+	n, unit := int(d.Hours()/24), "day"
+	switch {
+	case d < time.Minute:
+		return "Moments"
+	case d < time.Hour:
+		n, unit = int(d.Minutes()), "minute"
+	case d < 48*time.Hour:
+		n, unit = int(d.Hours()), "hour"
+	}
+	if n != 1 {
+		unit += "s"
+	}
+	return fmt.Sprintf("%d %s", n, unit)
 }
 
 func age(t time.Time) string {
