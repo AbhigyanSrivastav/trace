@@ -149,15 +149,15 @@ func TestFinishedWork(t *testing.T) {
 	}
 	record := strings.Fields(f.trace("log", "auth.ts"))[0]
 	f.has(f.trace("show", record), "Rotate tokens", "+b")
-	f.has(f.trace("show", id), "secure the login", "plan: rotate tokens", "[done] claude-code: Rotate tokens. Why: Stop reuse\n    src/auth.ts (+2 -0)")
+	f.has(f.trace("show", id), "secure the login", "plan: rotate tokens", "[recorded] claude-code: Rotate tokens. Why: Stop reuse\n    src/auth.ts (+2 -0)")
 	t.Chdir(f.dir)
-	f.has(f.trace("status"), "[done, follow-up pending]", "secure the login", "pending: integration tests")
+	f.has(f.trace("status"), "[work left]", "secure the login", "pending: integration tests")
 
 	f.as("codex", "codex-1")
 	next, out := f.start("next", "src/auth.ts", "new.go")
 	f.has(out, "unfinished: "+id+", claude-code", "git trace resume "+id, "src/auth.ts: claude-code, just now. Rotate tokens")
 	f.lacks(out, "new.go")
-	f.has(f.trace("resume", id), "claude-code finished this just now")
+	f.has(f.trace("resume", id), "claude-code stopped here just now. What is left")
 	f.trace("done")
 	out = f.trace("status")
 	f.has(out, "task "+id+" [done] codex")
@@ -293,7 +293,7 @@ func TestInterruptedWorkIsResumed(t *testing.T) {
 	f.write("lexer.go", "lexer\n")
 	f.trace("commit", "-m", "New lexer", "-m", "First half of the split", "--pending", "parser, tests")
 	f.write("parser.go", "half\n")
-	f.has(f.trace("status"), "task "+id+" [open] claude-code", "pending: parser, tests", "[done] claude-code: New lexer. Why: First half of the split\n    lexer.go (+1 -0)",
+	f.has(f.trace("status"), "task "+id+" [in progress] claude-code", "pending: parser, tests", "[recorded] claude-code: New lexer. Why: First half of the split\n    lexer.go (+1 -0)",
 		"[in progress, not recorded] parser.go", "[not started] parser_test.go")
 
 	f.as("codex", "second")
@@ -312,7 +312,7 @@ func TestInterruptedWorkIsResumed(t *testing.T) {
 	f.has(older, "not recorded, probably from task "+id)
 	f.lacks(older, "why:")
 	f.has(f.trace("blame", "lexer.go"), "agent: claude-code", "session: first")
-	f.has(f.trace("show", id), "First half", "[done] codex: Second half. Why: Claude was cut off\n    parser.go (+1 -0)")
+	f.has(f.trace("show", id), "First half", "[recorded] codex: Second half. Why: Claude was cut off\n    parser.go (+1 -0)")
 	f.lacks(f.trace("show", id), "not started")
 }
 
@@ -347,7 +347,7 @@ func TestLeftoversRecordedByALaterTask(t *testing.T) {
 	out := f.trace("done", "--task", a)
 	f.has(out, "without a reason: never.txt")
 	f.lacks(out, "half.txt")
-	f.has(f.trace("show", a), "[recorded later by task "+b+"] half.txt", "[interrupted, not recorded] never.txt")
+	f.has(f.trace("show", a), "[recorded later by task "+b+"] half.txt", "[reason not recorded] never.txt")
 	// The history itself stays as it was.
 	f.has(f.trace("blame", "half.txt"), "Finished it", "not recorded, probably from task "+a)
 }
@@ -392,7 +392,7 @@ func TestParallelTasksInOneSession(t *testing.T) {
 	f.write("b.txt", "b\n")
 	f.write("c.txt", "c\n")
 	out = f.trace("status")
-	f.has(out, a+" [open]", b+" [open]", "[in progress, not recorded] a.txt", "[in progress, not recorded] b.txt", "author unknown: c.txt")
+	f.has(out, a+" [in progress]", b+" [in progress]", "[in progress, not recorded] a.txt", "[in progress, not recorded] b.txt", "author unknown: c.txt")
 	f.fails("several open tasks, add --task with one of: "+a, "commit", "-m", "A")
 	// Without paths, only planned files are safe to credit while another task is open.
 	out = f.trace("commit", "--task", a, "--done", "-m", "A", "-m", "Asked")
@@ -400,11 +400,11 @@ func TestParallelTasksInOneSession(t *testing.T) {
 	c, _ := f.start("third, which turns out to be the second")
 	f.trace("resume", b)
 	out = f.trace("status")
-	f.has(out, a+" [done]", b+" [open]")
+	f.has(out, a+" [done]", b+" [in progress]")
 	f.lacks(out, c)
 	f.write("d.txt", "d\n")
 	f.trace("commit", "--task", c, "-m", "D", "-m", "Still at work after all", "d.txt")
-	f.has(f.trace("status"), c+" [open]")
+	f.has(f.trace("status"), c+" [in progress]")
 	f.write("e.txt", "e\n")
 	f.fails("another task is open, so these may not be yours: e.txt", "commit", "--task", c, "-m", "E")
 }
@@ -412,7 +412,7 @@ func TestParallelTasksInOneSession(t *testing.T) {
 func TestStates(t *testing.T) {
 	work := Task{ID: "a", open: true, active: time.Now(), planned: []string{"x", "y"},
 		entries: []Entry{{Kind: "unrecorded", Files: []File{{Path: "x"}}}}}
-	if got := work.children(); work.state() != "open" || got[0].state != "in progress, not recorded" || got[1].state != "not started" {
+	if got := work.children(); work.state() != "in progress" || got[0].state != "in progress, not recorded" || got[1].state != "not started" {
 		t.Fatalf("%s %+v", work.state(), got)
 	}
 	work.active = time.Now().Add(-2 * idle)
@@ -474,16 +474,16 @@ func TestTerminal(t *testing.T) {
 	f.has(f.trace("log"), "and 2 more")
 	var text bytes.Buffer
 	run([]string{"status"}, view{Writer: &text, pretty: true, color: true, width: 80})
-	f.has(text.String(), "\x1b[32m✓\x1b[0m \x1b[2mWhat\x1b[0m     One reason", "Not started", "In progress, not recorded", "and 4 more")
+	f.has(text.String(), "\x1b[2m    What\x1b[0m       One reason", "Not started", "In progress, not recorded", "and 4 more")
 	text.Reset()
 	run([]string{"log"}, view{Writer: &text, pretty: true, width: 100})
-	f.has(text.String(), "\n  What     One reason\n  Why      a long request", "\n  Files    some/")
+	f.has(text.String(), "\n\n  What       One reason\n\n  Why        a long request", "\n\n  Files      some/")
 	text.Reset()
 	run([]string{"status"}, view{Writer: &text, pretty: true, width: 80})
-	f.has(text.String(), "\n    Request  a long", "\n    Plan     a long", "\n    Pending  a long")
+	f.has(text.String(), "\n\n    Request    a long", "\n\n    Plan       a long", "\n\n    Pending    a long")
 	text.Reset()
 	run([]string{"show", id}, view{Writer: &text, pretty: true, width: 80})
-	f.has(text.String(), "\n\n  Changes\n  ✓ What     One reason")
+	f.has(text.String(), "\n\n  Changes\n\n    What       One reason")
 	if strings.Count(text.String(), "Changes\n") != 1 {
 		t.Fatalf("one heading per task:\n%s", text.String())
 	}
@@ -494,7 +494,34 @@ func TestTerminal(t *testing.T) {
 	f.has(text.String(), "git trace resume "+id, "git trace show "+id)
 	text.Reset()
 	run([]string{"start", "-m", "Another"}, view{Writer: &text, pretty: true, width: 80})
-	f.has(text.String(), "\n    Request  Another", "instead:\n  git trace resume "+id)
+	f.has(text.String(), "\n\n    Request    Another", "instead:\n  git trace resume "+id)
+}
+
+// Only a task with nothing left may say done or carry a tick. Clearing the note is enough to change that.
+func TestDoneMeansNothingLeft(t *testing.T) {
+	f := newFixture(t)
+	f.as("claude-code", "1")
+	pretty := func(args ...string) string {
+		var text bytes.Buffer
+		run(args, view{Writer: &text, pretty: true, width: 80})
+		return text.String()
+	}
+	id, _ := f.start("first")
+	f.write("a.txt", "x\n")
+	f.has(pretty("commit", "-m", "A", "-m", "Asked"), "● Task "+id+"  in progress · change recorded")
+	f.write("a.txt", "y\n")
+	f.has(pretty("commit", "--done", "-m", "B", "-m", "Asked", "--pending", "tests"), "○ Task "+id+"  work left · change recorded", "Pending    tests")
+	for _, args := range [][]string{{"status"}, {"show", id}, {"blame", "a.txt"}, {"done", "--task", id, "--pending", "tests"}} {
+		out := pretty(args...)
+		f.has(out, "work left", "tests")
+		f.lacks(out, "done", "Done", "✓", "inished task ")
+		f.lacks(f.trace(args...), "done", "finished")
+	}
+	f.as("codex", "2")
+	f.has(pretty("done", "--task", id), "✓ Task "+id+"  done")
+	f.has(pretty("status"), "Done\n", "✓ "+id)
+	f.lacks(pretty("show", id), "work left", "Pending")
+	f.lacks(pretty("status"), "Unfinished", "git trace resume")
 }
 
 // A change that nobody explained has no task, so there is no ID to suggest.
@@ -507,7 +534,7 @@ func TestNoTaskToSuggest(t *testing.T) {
 	f.trace("done")
 	var text bytes.Buffer
 	run([]string{"status"}, view{Writer: &text, pretty: true, width: 80})
-	f.has(text.String(), "Unknown author: stray.txt")
+	f.has(text.String(), "Older changes without a reason", "stray.txt")
 	f.lacks(text.String(), "git trace show")
 }
 

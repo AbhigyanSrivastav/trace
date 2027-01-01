@@ -1,16 +1,18 @@
 # Trace
 
-[![CI](https://github.com/keeptrace/trace/actions/workflows/ci.yml/badge.svg)](https://github.com/keeptrace/trace/actions/workflows/ci.yml) [![Release](https://img.shields.io/github/v/release/keeptrace/trace)](https://github.com/keeptrace/trace/releases) [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+[![CI](https://github.com/keeptrace/trace/actions/workflows/ci.yml/badge.svg)](https://github.com/keeptrace/trace/actions/workflows/ci.yml) [![npm](https://img.shields.io/npm/v/keeptrace)](https://www.npmjs.com/package/keeptrace) [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](https://github.com/keeptrace/trace/blob/main/LICENSE)
 
-**Git tracks what changed. Trace remembers why, so any AI coding agent can pick up where the last one stopped.**
+**Switch agents without starting over.**
 
-When you move between Claude Code, Codex and your own editing, each one starts without knowing what the others did. Trace is a ledger they share. It works like Git, covers work that is not committed yet, and lets any agent pick up where another one stopped, even if that one ran out of credits halfway through a file.
+Trace is a shared memory for AI coding agents that works like Git and records what each one changed and why, so Claude Code, Codex or you can pick up where the last one stopped, even if it ran out of credits halfway through a file.
+
+[Website](https://keeptrace.dev) · [Docs](https://keeptrace.dev/docs) · [npm](https://www.npmjs.com/package/keeptrace) · [GitHub](https://github.com/keeptrace/trace)
 
 ## Onboard your agent
 
 [![Onboard your agent](https://img.shields.io/badge/Onboard_your_agent-7dd3fc?style=for-the-badge)](https://keeptrace.dev/docs#onboard-your-agent)
 
-The button opens the prompt with a copy button. Or copy it here. Paste it into Claude Code, Codex or another coding agent, and it sets Trace up for you:
+Paste this prompt into Claude Code, Codex or another coding agent and it sets Trace up for you. The button opens the same prompt with a copy button.
 
 ```text
 Set up Trace for me. Read https://keeptrace.dev/docs.md, install Trace if `git trace status` does not work, then follow that page whenever you change code in a Git repository.
@@ -25,20 +27,27 @@ $ git trace status
 Unfinished tasks
 
 ! Task 7f3a01  interrupted · claude-code · 2 days ago
-    Request  Users stay logged in after logout
-    Plan     Rotate refresh tokens, reject old ones
+
+    Request    Users stay logged in after logout
+
+    Plan       Rotate refresh tokens, reject old ones
 
   Changes
-  ✓ What     Added refresh token rotation
-    Why      Prevent reuse of expired sessions
-    Files    src/auth.test.ts    +41
-             src/auth.ts         +24     -3
+
+    What       Added refresh token rotation
+
+    Why        Prevent reuse of expired sessions
+
+    Files      src/auth.test.ts    +41
+               src/auth.ts         +24     -3
 
   ! Interrupted, not recorded
-    File     src/token.ts
+
+    File       src/token.ts
 
   ○ Not started
-    File     src/session.ts
+
+    File       src/session.ts
 
 git trace resume 7f3a01  continue this task
 git trace show 7f3a01    see its files and reasons
@@ -50,17 +59,18 @@ Trace is one small program plus a skill that teaches agents to use it. There is 
 
 ## Install
 
-You need Git. On macOS, Linux, or Windows with Git Bash:
+You need Git. With Node.js, on macOS, Linux and Windows:
+
+```sh
+npx keeptrace
+```
+
+This installs the `git trace` command with npm and adds the skill that teaches Claude Code and Codex to use it. `npm i keeptrace` alone cannot do that, because it only adds Trace to one project and npm blocks setup scripts.
+
+Without Node.js, on macOS, Linux, or Windows with Git Bash:
 
 ```sh
 curl -fsSL https://github.com/keeptrace/trace/releases/latest/download/install.sh | sh
-```
-
-With npm, which also works in Windows terminals other than Git Bash:
-
-```sh
-npm install -g keeptrace
-git trace install
 ```
 
 With Go:
@@ -70,7 +80,7 @@ go install github.com/keeptrace/trace/cmd/git-trace@latest
 git trace install
 ```
 
-Each way you get the `git trace` command, and the skill in `~/.claude/skills/trace` for Claude Code and `~/.agents/skills/trace` for Codex. Other agents that read `~/.agents/skills` can use it too. To upgrade, run the same commands again. To remove the program and the skill, run `git trace uninstall`. If you used npm, also run `npm uninstall -g keeptrace`.
+Each way you get the `git trace` command, and the skill in `~/.claude/skills/trace` for Claude Code and `~/.agents/skills/trace` for Codex. [Cursor](https://cursor.com/docs/context/skills) and other agents that read `~/.agents/skills` can find it there too, but only Claude Code and Codex are tested. To upgrade, run the same commands again. To remove the program and the skill, run `git trace uninstall`. If you used `npx keeptrace`, also run `npm uninstall -g keeptrace`.
 
 If you already have the program, you can also get only the skill, as a plugin or for other agents:
 
@@ -79,11 +89,11 @@ claude plugin marketplace add keeptrace/trace && claude plugin install git-trace
 npx skills add keeptrace/trace
 ```
 
-The installer checks the download against the checksums of the release. [SECURITY.md](SECURITY.md) lists everything it puts on your machine and how to verify where a build came from.
+The installer checks the download against the checksums of the release. [SECURITY.md](https://github.com/keeptrace/trace/blob/main/SECURITY.md) lists everything it puts on your machine and how to verify where a build came from.
 
-## Use
+## Use with Claude Code and Codex
 
-Work with your agent as usual. It records by itself. You can ask it:
+Work with your agent as usual and it records by itself. You can ask it:
 
 - "check my trace and start what's left"
 - "who changed auth.ts, and why?"
@@ -104,7 +114,17 @@ Git has no notion of a task, so Trace adds `start`, `resume` and `done`. Run `gi
 
 ## How it works
 
-A task holds the request, the plan, what is pending, and a state. Under it, each changed file has what changed, why, and its own state: done, in progress, interrupted or not started. The agent opens the task before its first edit and records each piece of work as it finishes, so an interrupted session leaves a usable trail.
+A task holds the request, the plan, what is pending, and a state:
+
+| Sign | State | Meaning |
+|---|---|---|
+| `✓` | done | Nothing is left to do |
+| `●` | in progress | An agent is working on it now |
+| `!` | interrupted | The agent stopped before it finished |
+| `○` | work left, or not started | This still has to be done |
+| `?` | not recorded | Something changed, but nobody recorded why |
+
+Under the task, each changed file has what changed and why. The agent opens the task before its first edit and records each piece of work as it finishes, so an interrupted session leaves a usable trail.
 
 Records are ordinary Git commits in a separate repository inside `.trace`. That folder ignores itself, and Trace never touches your branches, staging area, stash or files. It is not inside `.git` because some agent sandboxes do not allow writing there.
 
@@ -124,7 +144,7 @@ Everything stays on your machine, in plain text, in `.trace`: requests, reasons,
 
 ## Contribute
 
-Issues and pull requests are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) explains how to build and test Trace, and what fits.
+Issues and pull requests are welcome. [CONTRIBUTING.md](https://github.com/keeptrace/trace/blob/main/CONTRIBUTING.md) explains how to build and test Trace, and what fits.
 
 ### Release
 
@@ -132,4 +152,4 @@ Raise `version` in `plugin.json`, `.claude-plugin/plugin.json`, `claude-plugin/.
 
 ## License
 
-[MIT](LICENSE)
+[MIT](https://github.com/keeptrace/trace/blob/main/LICENSE)

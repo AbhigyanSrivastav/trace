@@ -187,7 +187,7 @@ func (r repo) reasons(commit string, out view) {
 		slices.SortStableFunc(entries, func(a, b Entry) int { return a.time.Compare(b.time) })
 		var children []Child
 		for _, e := range entries {
-			c := Child{e.Files[0], e.Agent, "done"}
+			c := Child{e.Files[0], e.Agent, "recorded"}
 			if e.Kind == "unrecorded" {
 				c.state = who(e)
 			}
@@ -195,13 +195,17 @@ func (r repo) reasons(commit string, out view) {
 		}
 		out.changes(children, agent, 1000)
 	}
+	first := true
 	for _, t := range tasks(r.history()) {
 		if t.ID == "" || found[t.ID] == nil {
 			continue
 		}
-		if out.pretty {
+		if !first {
+			out.apart()
+		} else if out.pretty {
 			fmt.Fprintln(out)
 		}
+		first = false
 		out.head(t, true, 4000)
 		print(found[t.ID], t.agent)
 	}
