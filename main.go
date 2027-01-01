@@ -77,8 +77,11 @@ func matches(e Event, before, after string) bool {
 	return before != after && e.Input.Old != "" && strings.Replace(before, e.Input.Old, e.Input.New, n) == after
 }
 func main() {
+	if len(os.Args) > 1 && (os.Args[1] == "init" || os.Args[1] == "history" || os.Args[1] == "hook") {
+		os.Exit(command(os.Args[1:]))
+	}
 	if len(os.Args) < 4 {
-		panic("usage: trace claude|codex STATE_DIR ABSOLUTE_FILE...")
+		panic("usage: trace init | trace history [PATH] | trace claude|codex STATE_DIR ABSOLUTE_FILE...")
 	}
 	agent, dir := os.Args[1], os.Args[2]
 	if agent == "log" {
