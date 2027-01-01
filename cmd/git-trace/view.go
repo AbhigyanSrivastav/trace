@@ -81,6 +81,10 @@ func (v view) paint(code, s string) string {
 
 // row prints a label and, next to it, text that is wrapped within its own column.
 func (v view) row(label, labelCode string, indent int, text, code string) {
+	if !v.pretty {
+		fmt.Fprintln(v, label+clean(text))
+		return
+	}
 	label = v.paint(labelCode, label) + strings.Repeat(" ", max(indent-utf8.RuneCountInString(label), 0))
 	for _, line := range wrap(clean(text), v.width-indent) {
 		fmt.Fprintln(v, strings.TrimRight(label+v.paint(code, line), " "))

@@ -188,6 +188,20 @@ func TestPerson(t *testing.T) {
 	f.has(f.trace("log", "-n", "1"), "cursor")
 }
 
+// Someone tries it in a repo they have just created.
+func TestNoCommitYet(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+	f := fixture{t, dir}
+	f.as("", "")
+	f.git("init", "-q")
+	f.git("config", "user.name", "Dana")
+	f.write("a.txt", "a\n")
+	f.write("b.txt", "b\n")
+	f.has(f.trace("commit", "-m", "First file", "a.txt"), "a.txt (+1 -0)", "changed but not recorded: b.txt")
+	f.has(f.trace("status"), "First file", "author unknown: b.txt")
+}
+
 func TestErrorsAndHelp(t *testing.T) {
 	f := newFixture(t)
 	f.has(f.trace(), "git trace commit")
@@ -364,8 +378,8 @@ func TestRepoVariants(t *testing.T) {
 		f.trace("commit", "--done", "-m", "B")
 		f.git("add", "-A")
 		f.git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "c")
-		f.has(f.trace("show"), "B", "b.txt", "no recorded reason matches: a.txt")
-		f.lacks(f.trace("status"), "not recorded")
+		f.has(f.trace("show"), "B", "b.txt", "[not recorded, author unknown] a.txt")
+		f.lacks(f.trace("status"), "changed but not recorded")
 	}
 }
 
@@ -411,7 +425,7 @@ func TestInstall(t *testing.T) {
 	t.Setenv("USERPROFILE", home)
 	t.Setenv("PATH", t.TempDir())
 	f := fixture{t, home}
-	f.has(f.trace("install"), "installed", "PATH")
+	f.has(f.trace("install"), "Skill installed in ~", "Git cannot find git-trace yet. Add ")
 	f.trace("install")
 	for _, p := range skillFiles() {
 		if b, err := os.ReadFile(p); err != nil || !bytes.Equal(b, skill) {

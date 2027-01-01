@@ -159,11 +159,11 @@ func (r repo) reasons(commit string, out view) {
 		slices.SortStableFunc(entries, func(a, b Entry) int { return a.time.Compare(b.time) })
 		var children []Child
 		for _, e := range entries {
-			state := "done"
+			c := Child{e.Files[0], e.Agent, "done"}
 			if e.Kind == "unrecorded" {
-				state = "not recorded"
+				c.state = who(e)
 			}
-			children = append(children, Child{e.Files[0], who(e), state})
+			children = append(children, c)
 		}
 		for _, g := range grouped(children) {
 			out.group(g, agent, 1000)

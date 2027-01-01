@@ -131,8 +131,10 @@ func (r repo) prepare() {
 		_, err = r.run(true, "", "read-tree", "FETCH_HEAD")
 	}
 	if err != nil {
-		// There is no commit yet. This setting makes git write one pack instead of many files.
+		// There is no commit yet, so every file counts as a change. Storing their contents here is only
+		// for speed: this setting makes git write one pack instead of many files.
 		r.own("-c", "core.bigFileThreshold=1", "add", "-A")
+		r.own("read-tree", "--empty")
 	}
 	r.commit(Entry{Kind: "baseline"})
 }
