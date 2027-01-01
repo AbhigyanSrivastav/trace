@@ -160,6 +160,8 @@ func (r repo) status(id string, out io.Writer) {
 	r.prepare()
 	all := tasks(r.history())
 	unknown := r.attach(all)
+	// A task that ended without changing anything is only noise.
+	all = slices.DeleteFunc(all, func(t *Task) bool { return !t.open && t.pending == "" && len(t.entries) == 0 })
 	slices.Reverse(all)
 	if len(all) == 0 {
 		fmt.Fprintln(out, "No recorded work yet.")

@@ -232,18 +232,27 @@ func TestStates(t *testing.T) {
 	}
 }
 
-// An agent that starts its next task without closing the last one was not cut off, unless work is left.
-func TestSameSessionMovesOn(t *testing.T) {
+// Parallel subagents share one session ID, so a new task must not close another.
+func TestParallelTasksInOneSession(t *testing.T) {
 	f := newFixture(t)
 	t.Setenv("CLAUDE_CODE_SESSION_ID", "one")
-	id, _ := f.start("claude-code", "first")
-	f.trace("record", id, "old.txt", "Nothing", "Looked at it")
-	f.start("claude-code", "second", "-pending", "later")
-	f.start("claude-code", "third")
-	t.Setenv("CLAUDE_CODE_SESSION_ID", "two")
-	_, out := f.start("claude-code", "fourth")
-	f.has(out, ", second.", ", third.")
-	f.lacks(out, ", first.")
+	a, _ := f.start("claude-code", "first", "a.txt")
+	b, out := f.start("claude-code", "second", "b.txt")
+	f.has(out, "unfinished: "+a)
+	f.write("a.txt", "a\n")
+	f.write("b.txt", "b\n")
+	f.write("c.txt", "c\n")
+	out = f.trace("status")
+	f.has(out, a+" [open]", b+" [open]", "a.txt [in progress", "b.txt [in progress", "author unknown: c.txt")
+	f.trace("done", a, "a.txt", "A", "Asked")
+	c, _ := f.start("claude-code", "third, which turns out to be the second")
+	f.trace("resume", "claude-code", b)
+	out = f.trace("status")
+	f.has(out, a+" [done]", b+" [open]")
+	f.lacks(out, c)
+	f.write("d.txt", "d\n")
+	f.trace("record", c, "d.txt", "D", "Still at work after all")
+	f.has(f.trace("status"), c+" [open]")
 }
 
 func TestInstall(t *testing.T) {

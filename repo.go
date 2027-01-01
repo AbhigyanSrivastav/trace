@@ -83,7 +83,7 @@ func (r repo) run(own bool, stdin string, args ...string) (string, error) {
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
 	if err != nil {
-		err = fmt.Errorf("git %s: %s", args[0], strings.TrimSpace(stderr.String()))
+		err = fmt.Errorf("git %s: %s", strings.Join(args[:min(len(args), 3)], " "), strings.TrimSpace(stderr.String()))
 	}
 	return strings.TrimRight(string(out), "\n"), err
 }
@@ -111,7 +111,8 @@ func (r repo) prepare() bool {
 	check(os.MkdirAll(filepath.Join(r.dir, "git", "info"), 0700))
 	check(os.WriteFile(filepath.Join(r.dir, "git", "info", "exclude"), []byte(ignore), 0600))
 	if first {
-		r.own("add", "-A")
+		// This setting makes git write one pack instead of a file per file, which is far faster.
+		r.own("-c", "core.bigFileThreshold=1", "add", "-A")
 		r.commit(Entry{Kind: "baseline"})
 	}
 	return first
@@ -185,22 +186,22 @@ func tasks(history []Entry) (out []*Task) {
 		t := byID[e.Task]
 		switch e.Kind {
 		case "start", "resume":
-			for _, old := range out {
-				// An agent that moved on with nothing left was not interrupted.
-				if e.Session != "" && old.session == e.Session && old.pending == "" {
-					old.open = false
-				}
-			}
 			if e.Kind == "start" {
 				t = &Task{ID: e.Task, commit: e.commit, prompt: e.Prompt, plan: e.Plan, planned: e.Planned, pending: e.Pending}
 				byID[t.ID] = t
 				out = append(out, t)
 			}
+			if e.Kind == "resume" {
+				for _, old := range out {
+					// The agent first started a new task, then saw that it was continuing this one.
+					if old != t && e.Session != "" && old.session == e.Session && len(old.entries) == 0 && old.pending == "" {
+						old.open = false
+					}
+				}
+			}
 			t.agent, t.session, t.open = e.Agent, e.Session, true
 		case "record", "done":
-			if e.Kind == "done" {
-				t.open = false
-			}
+			t.open = e.Kind == "record"
 			if e.Kind == "done" || e.Pending != "" {
 				t.pending = e.Pending
 			}
@@ -221,8 +222,6 @@ func tasks(history []Entry) (out []*Task) {
 		}
 		t.active = e.time
 	}
-	// A task that ended without changing anything is only noise.
-	out = slices.DeleteFunc(out, func(t *Task) bool { return !t.open && t.pending == "" && len(t.entries) == 0 })
 	slices.SortStableFunc(out, func(a, b *Task) int { return a.active.Compare(b.active) })
 	return out
 }

@@ -52,4 +52,4 @@ Reasons are matched to your commits by file content. They are still found after 
 - A task without activity for 30 minutes is called interrupted. Trace cannot tell whether its agent is still running.
 - Files ignored by Git are not recorded, and neither are likely secrets: `.env`, `.env.*`, `*.pem` and `*.key`.
 - Prompts, reasons and file contents are stored in plain text in `.trace` on this machine. They are not pushed, and clones and other worktrees do not see them. `git clean -fdx` deletes them.
-- The first `start` in a repo stores a copy of every file, so it takes longer and uses disk space.
+- The first `start` in a repo stores a compressed copy of every file, so it takes longer and uses disk space.
