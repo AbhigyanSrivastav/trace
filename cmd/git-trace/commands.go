@@ -40,19 +40,26 @@ func detect() (name, session string) {
 			return a.name, os.Getenv(a.session)
 		}
 	}
-	return clip(os.Getenv("AI_AGENT"), 40), "" // Other agents give their name here.
+	return canonical(os.Getenv("AI_AGENT")), "" // Other agents give their name here.
+}
+
+// canonical gives an agent one name, however it is written: "Claude Code" and claude are claude-code.
+func canonical(name string) string {
+	name = strings.ReplaceAll(strings.ToLower(clip(name, 40)), " ", "-")
+	for _, a := range agents {
+		if brand, _, _ := strings.Cut(a.name, "-"); name == brand {
+			return a.name
+		}
+	}
+	return name
 }
 
 // identity finds out who is running the command, and in which session.
 func (r repo) identity(agent string) (name, session string) {
 	if agent != "" {
-		agent = strings.ReplaceAll(strings.ToLower(clip(agent, 40)), " ", "-") // "Claude Code" is claude-code.
+		agent = canonical(agent)
 		for _, a := range agents {
-			brand, _, _ := strings.Cut(a.name, "-")
-			if agent == brand {
-				agent = a.name
-			}
-			if strings.HasPrefix(agent, brand) {
+			if brand, _, _ := strings.Cut(a.name, "-"); strings.HasPrefix(agent, brand) {
 				return agent, os.Getenv(a.session)
 			}
 		}
@@ -83,13 +90,13 @@ func (r repo) start(o options, out view) {
 	for i, f := range o.args {
 		o.args[i] = r.rel(f)
 	}
+	agent, session := r.identity(o.agent) // First, because it can refuse.
 	r.sweep(r.history())
 	history := r.history()
-	e := Entry{Kind: "start", Task: newID(), Prompt: o.messages[0], Pending: o.pending, Planned: o.args}
+	e := Entry{Kind: "start", Task: newID(), Agent: agent, Session: session, Prompt: o.messages[0], Pending: o.pending, Planned: o.args}
 	if len(o.messages) == 2 {
 		e.Plan = o.messages[1]
 	}
-	e.Agent, e.Session = r.identity(o.agent)
 	r.commit(e)
 	if out.pretty {
 		out.row("● Task "+e.Task, yellow, 15, "started", dim)
@@ -196,7 +203,7 @@ func (r repo) mine(all []*Task, o options) *Task {
 	var found []*Task
 	var ids []string
 	for _, t := range all {
-		if t.open && t.agent == agent && t.session == session {
+		if t.open && canonical(t.agent) == canonical(agent) && t.session == session {
 			found = append(found, t)
 			ids = append(ids, t.ID+" ("+clip(t.prompt, 50)+")")
 		}
@@ -260,6 +267,9 @@ func (r repo) record(o options, out view) {
 		fail("nothing to record, all changes are recorded already")
 	}
 	if len(paths) > 0 {
+		if len(r.staged()) > 0 {
+			r.own("reset", "-q") // A command that was interrupted left these. They are not part of this record.
+		}
 		var specs strings.Builder
 		for _, p := range paths {
 			specs.WriteString(":(top,literal)" + p + "\x00")

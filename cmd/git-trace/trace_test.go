@@ -206,12 +206,27 @@ func TestAgentIsNotThePerson(t *testing.T) {
 	f.write("old.txt", "nobody\n")
 	f.fails("Add --agent NAME", "commit", "-m", "Change")
 	f.trace("commit", "--agent", "brand-new", "-m", "Change")
+	f.write("old.txt", "before a refused start\n")
+	entries := len(open().history())
+	f.fails("Add --agent NAME", "start", "-m", "Refused")
+	if len(open().history()) != entries {
+		t.Fatal("a refused start changed the history")
+	}
+	f.trace("commit", "--agent", "brand-new", "-m", "Change")
 	f.has(f.trace("blame", "old.txt:1"), "by: brand-new · ")
 	f.as("claude-code", "1")
 	f.trace("start", "--agent", "Claude Code", "-m", "Same agent, written differently")
 	f.write("old.txt", "named\n")
 	f.trace("commit", "--agent", "claude", "--done", "-m", "Named")
 	f.has(f.trace("blame", "old.txt:1"), "by: claude-code · ", "request: Same agent")
+	f.as("", "")
+	f.Setenv("AI_AGENT", "My Agent")
+	f.start("named by a variable")
+	f.has(f.trace("done", "--agent", "My Agent"), "done")
+	// Until v0.1.6, a name was stored as it was written.
+	id := newID()
+	open().commit(Entry{Kind: "start", Task: id, Agent: "gemini", Prompt: "older"})
+	f.has(f.trace("done", "--agent", "gemini"), id)
 	for _, c := range [][2]string{
 		{"ANTIGRAVITY_CONVERSATION_ID", "antigravity"}, {"ANTIGRAVITY_AGENT", "antigravity"}, {"OPENCODE", "opencode"}, {"CURSOR_AGENT", "cursor"},
 		{"GEMINI_CLI", "gemini-cli"}, {"COPILOT_CLI", "copilot"}, {"CODEX_SANDBOX", "codex"}, {"CLAUDECODE", "claude-code"}, {"AI_AGENT", "1"},
@@ -222,6 +237,25 @@ func TestAgentIsNotThePerson(t *testing.T) {
 		f.write("old.txt", c[0]+"\n")
 		f.trace("commit", "-m", "Change", "-m", "Asked")
 		f.has(f.trace("blame", "old.txt:1"), "by: "+c[1]+" · ")
+	}
+}
+
+// What an interrupted command had staged must not end up in the next record.
+func TestInterruptedRecord(t *testing.T) {
+	f := newFixture(t)
+	f.as("codex", "1")
+	f.write("a.txt", "1\n")
+	f.write("b.txt", "1\n")
+	f.trace("commit", "-m", "First", "a.txt")
+	f.write("a.txt", "2\n")
+	open().own("add", "a.txt")
+	out := f.trace("commit", "-m", "Mine", "b.txt")
+	f.has(out, "b.txt (+1 -0)", "not recorded: a.txt")
+	f.lacks(out, "a.txt (")
+	f.has(f.trace("status"), "a.txt")
+	if err := os.Symlink("b.txt", "link.txt"); err == nil {
+		f.trace("commit", "-m", "Link", "link.txt")
+		f.fails("no recorded lines", "blame", "link.txt:1")
 	}
 }
 
@@ -630,6 +664,14 @@ func TestLineBlame(t *testing.T) {
 	f.has(f.trace("blame", "old.txt:2"), "from before Trace")
 	f.has(f.trace("blame", "old.txt:3"), "what: Third line", "why: Reason three")
 	f.fails("old.txt has 5 lines", "blame", "old.txt:6")
+	// Line numbers are those of the file itself, also when git shows a converted text.
+	f.write(".gitattributes", "old.txt diff=short\n")
+	home := t.TempDir()
+	if err := os.WriteFile(filepath.Join(home, "config"), []byte("[diff \"short\"]\n\ttextconv = head -n 1\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	f.git("config", "--file", filepath.Join(f.dir, ".trace", "git", "config"), "include.path", filepath.ToSlash(filepath.Join(home, "config")))
+	f.has(f.trace("blame", "old.txt:3"), "what: Third line")
 	f.lacks(f.trace("blame", "old.txt"), "line 1") // Agents keep the short history of the file.
 
 	f.write("old.txt", "ONE\ntwo\n\tTHREE\nFOUR\nfive\n")
@@ -648,7 +690,7 @@ func TestLineBlame(t *testing.T) {
 
 	var text bytes.Buffer
 	run([]string{"blame", "new.txt"}, view{Writer: &text, pretty: true, width: 60})
-	f.has(text.String(), "Line 1  codex", "Why        Reason one", "  1  ONE", "  3      THREE", "as in new.txt:12")
+	f.has(text.String(), "Line 1  codex", "Why        Reason one", "  1  ONE", "  3      THREE", "Add :12 to the file name")
 	if runtime.GOOS == "windows" {
 		return // File names cannot contain a colon there.
 	}
@@ -656,6 +698,18 @@ func TestLineBlame(t *testing.T) {
 	f.write("notes:7", "x\n")
 	f.trace("commit", "-m", "Notes", "-m", "Needed", "notes:7")
 	f.has(f.trace("blame", "notes:7"), "file: notes:7")
+	f.remove("notes:7")
+	f.trace("commit", "-m", "Removed notes", "notes:7")
+	f.has(f.trace("blame", "notes:7"), "what: Removed notes")
+
+	// Git puts quotes around such a name.
+	quoted := `with"quote.txt`
+	f.write(quoted, "x\n")
+	f.start("sweeps the change up first")
+	f.trace("commit", "--done", "-m", "Quoted", "-m", "Explained later", quoted)
+	f.has(f.trace("blame", quoted+":1"), "what: Quoted")
+	f.commit("quoted", quoted)
+	f.has(f.trace("show", "HEAD"), "Explained later")
 }
 
 func TestNoTaskToSuggest(t *testing.T) {

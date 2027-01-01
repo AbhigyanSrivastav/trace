@@ -21,7 +21,7 @@ func raw(text string) (out [][3]string) {
 	for _, line := range strings.Split(text, "\n") {
 		meta, path, ok := strings.Cut(line, "\t")
 		if f := strings.Fields(meta); ok && len(f) == 5 && strings.HasPrefix(meta, ":") {
-			out = append(out, [3]string{path, blobID(f[2]), blobID(f[3])})
+			out = append(out, [3]string{unquote(path), blobID(f[2]), blobID(f[3])})
 		}
 	}
 	return out

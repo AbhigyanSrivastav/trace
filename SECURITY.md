@@ -7,6 +7,7 @@
 - `~/.local/bin/git-trace`
 - `~/.claude/skills/trace/SKILL.md`
 - `~/.agents/skills/trace/SKILL.md`
+- `~/.gemini/config/skills/trace/SKILL.md`, only if `~/.gemini/config` exists
 
 The npm package `keeptrace` contains the same programs and a small script that starts the right one. It has no dependencies and no install scripts. `npx keeptrace` runs `npm install --global keeptrace@latest` and then `git trace install`, which writes the two skill files.
 

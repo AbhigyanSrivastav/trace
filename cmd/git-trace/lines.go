@@ -23,12 +23,14 @@ type line struct {
 
 var fileLine = regexp.MustCompile(`^(.+):([0-9]+)$`)
 
-// target splits FILE:LINE, unless a file has exactly that name.
+// target splits FILE:LINE, unless that is the name of a file, which may be deleted by now.
 func target(arg string) (path string, number int) {
 	if _, err := os.Lstat(arg); err != nil {
 		if m := fileLine.FindStringSubmatch(arg); m != nil {
-			number, _ = strconv.Atoi(m[2])
-			return m[1], number
+			if _, err := os.Lstat(m[1]); err == nil {
+				number, _ = strconv.Atoi(m[2])
+				return m[1], number
+			}
 		}
 	}
 	return arg, 0
@@ -37,11 +39,15 @@ func target(arg string) (path string, number int) {
 // lines finds the record behind every line of a file as it is now. It reports false if the file has no lines to
 // show, because it is binary, deleted or not in the history.
 func (r repo) lines(rel string) (out []line, ok bool) {
-	b, err := os.ReadFile(filepath.Join(r.root, filepath.FromSlash(rel)))
+	name := filepath.Join(r.root, filepath.FromSlash(rel))
+	if info, err := os.Lstat(name); err != nil || !info.Mode().IsRegular() {
+		return nil, false // Reading a link or a pipe could lead elsewhere, or never end.
+	}
+	b, err := os.ReadFile(name)
 	if err != nil || len(b) == 0 || strings.Contains(string(b), "\x00") {
 		return nil, false
 	}
-	text, err := r.run(true, "", "-c", "blame.ignoreRevsFile=", "blame", "--line-porcelain", "--", rel)
+	text, err := r.run(true, "", "-c", "blame.ignoreRevsFile=", "blame", "--no-textconv", "--line-porcelain", "--", rel)
 	if err != nil {
 		return nil, false
 	}
@@ -61,7 +67,7 @@ func (r repo) lines(rel string) (out []line, ok bool) {
 		case commit == "":
 			commit, _, _ = strings.Cut(s, " ")
 		case strings.HasPrefix(s, "filename "):
-			path = strings.TrimPrefix(s, "filename ") // The file's name at the time, if it was renamed since.
+			path = unquote(strings.TrimPrefix(s, "filename ")) // The file's name at the time, if it was renamed since.
 		}
 	}
 	return out, true
@@ -131,7 +137,7 @@ func (v view) annotate(rel string, all []line) {
 		}
 	}
 	v.apart()
-	v.row("", "", 0, "Add a line number, as in "+filepath.Base(rel)+":12, to see the request behind that line.", dim)
+	v.row("", "", 0, "Add :12 to the file name to see the request behind line 12.", dim)
 }
 
 // code prints a numbered line of a file, cut to the width of the terminal.

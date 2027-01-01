@@ -168,11 +168,19 @@ func (r repo) patch(e Entry, color string, specs ...string) string {
 	return diff
 }
 
+// unquote undoes the quotes that git puts around a file name with special characters.
+func unquote(path string) string {
+	if name, err := strconv.Unquote(path); err == nil && strings.HasPrefix(path, `"`) {
+		return name
+	}
+	return path
+}
+
 // staged lists what the next commit in Trace's repo will contain.
 func (r repo) staged() (files []File) {
 	for _, line := range strings.Split(r.own("diff", "--cached", "--no-renames", "--no-ext-diff", "--numstat"), "\n") {
 		if f := strings.SplitN(line, "\t", 3); len(f) == 3 {
-			files = append(files, File{Path: f[2], Added: f[0], Removed: f[1]})
+			files = append(files, File{Path: unquote(f[2]), Added: f[0], Removed: f[1]})
 		}
 	}
 	return files
@@ -203,6 +211,9 @@ func (r repo) history() (out []Entry) {
 		sec, err := strconv.ParseInt(part[1], 10, 64)
 		check(err)
 		e.commit, e.time = part[0], time.Unix(sec, 0)
+		for i := range e.Files {
+			e.Files[i].Path = unquote(e.Files[i].Path) // Until v0.1.6, some were stored with git's quotes.
+		}
 		if n := len(out); n > 0 && out[n-1].Kind == "start" && out[n-1].Task == e.Task && len(e.Files) > 0 {
 			e.opened = out[n-1].commit
 		}
