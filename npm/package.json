@@ -1,6 +1,6 @@
 {
   "name": "keeptrace",
-  "version": "0.1.5",
+  "version": "0.1.6",
   "description": "Shared memory for AI coding agents that records who changed what and why, so Claude Code, Codex or the next agent can pick up where the last one stopped.",
   "license": "MIT",
   "homepage": "https://keeptrace.dev",

@@ -24,6 +24,9 @@ To install it yourself, see [Install](#install).
 
 ```console
 $ git trace status
+! 1 interrupted   ✓ 1 done
+
+
 Unfinished tasks
 
 ! Task 7f3a01  interrupted · claude-code · 2 days ago
@@ -49,11 +52,19 @@ Unfinished tasks
 
     File       src/session.ts
 
-git trace resume 7f3a01  continue this task
-git trace show 7f3a01    see its files and reasons
-```
 
-Then tell any agent: **"check my trace and start what's left"**.
+
+Done
+
+✓ Task 1cf50a  2 days ago   Explain the setup in the README
+
+
+What you can do
+
+  Tell your agent          "check my trace and start what's left"
+  git trace resume 7f3a01  Continue the first task
+  git trace show 7f3a01    See what was changed for it, and why
+```
 
 Trace is one small program plus a skill that teaches agents to use it. There is no service, no account, no setup per repository, and no AI call.
 
@@ -103,8 +114,8 @@ Or use it yourself:
 
 | Command | What it does |
 |---|---|
-| `git trace status` | Shows unfinished tasks, and changes that nobody recorded |
-| `git trace log [-p] [PATH]` | Lists recorded changes, with diffs if you add `-p` |
+| `git trace status` | Shows what is in progress, what is left and what is done |
+| `git trace log [-p] [PATH]` | Lists recorded changes under the task they belong to, with diffs if you add `-p` |
 | `git trace show [COMMIT]` | Shows the requests and reasons behind a Git commit |
 | `git trace diff [PATH]` | Shows changes that are not recorded yet |
 | `git trace blame FILE` | Shows who last changed a file, what, why, and in which commit |

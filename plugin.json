@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "git-trace",
-  "version": "0.1.5",
+  "version": "0.1.6",
   "description": "Records which agent changed what, for which request, and why, so that any coding agent can pick up where the last one stopped. Built on Git, and everything stays on your machine.",
   "author": {
     "name": "Trace",
