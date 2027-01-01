@@ -8,22 +8,25 @@ When you move between Claude Code, Codex and your own editing, each one starts w
 
 ```console
 $ git trace status
-Unfinished
+Unfinished tasks
 
-! 7f3a01   Users stay logged in after logout
-           interrupted · claude-code · 2 days ago
-  Plan     Rotate refresh tokens, reject old ones
+! Task 7f3a01  interrupted · claude-code · 2 days ago
+    Request  Users stay logged in after logout
+    Plan     Rotate refresh tokens, reject old ones
 
-  ✓ Added refresh token rotation
-    Prevent reuse of expired sessions
-      src/auth.ts       +24     -3
-      src/auth.test.ts  +41
+  ✓ What     Added refresh token rotation
+    Why      Prevent reuse of expired sessions
+    Files    src/auth.test.ts    +41
+             src/auth.ts         +24     -3
 
   ! Interrupted, not recorded
-      src/token.ts
+    File     src/token.ts
 
   ○ Not started
-      src/session.ts
+    File     src/session.ts
+
+git trace resume 7f3a01  continue this task
+git trace show 7f3a01    see its files and reasons
 ```
 
 Then tell any agent: **"check my trace and start what's left"**.

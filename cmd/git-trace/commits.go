@@ -144,7 +144,11 @@ func (r repo) reasons(commit string, out view) {
 	title, err := r.run(false, "", "log", "-1", "--format=%h %s", "--end-of-options", commit)
 	check(err)
 	sha, subject, _ := strings.Cut(title, " ")
-	fmt.Fprintln(out, out.paint(yellow, "commit "+sha)+" "+out.paint(bold, clean(subject)))
+	if out.pretty {
+		out.row("Commit "+sha, yellow, 9+len(sha), subject, bold)
+	} else {
+		fmt.Fprintln(out, "commit "+sha+" "+clean(subject))
+	}
 	diff, err := r.run(false, "", "diff-tree", "-r", "--root", "--no-commit-id", "--raw", "--no-abbrev", "--no-renames", "--end-of-options", commit)
 	check(err)
 	versions := r.versions()

@@ -428,9 +428,18 @@ func TestTerminal(t *testing.T) {
 	f.has(f.trace("log"), "and 2 more")
 	var text bytes.Buffer
 	run([]string{"status"}, view{Writer: &text, pretty: true, color: true, width: 80})
-	f.has(text.String(), "\x1b[32m  ✓\x1b[0m", "Not started", "In progress, not recorded", "and 4 more")
+	f.has(text.String(), "\x1b[32m✓\x1b[0m \x1b[2mWhat\x1b[0m     One reason", "Not started", "In progress, not recorded", "and 4 more")
+	text.Reset()
+	run([]string{"log"}, view{Writer: &text, pretty: true, width: 100})
+	f.has(text.String(), "\n  What     One reason\n  Why      a long request", "\n  Files    some/")
+	text.Reset()
+	run([]string{"status"}, view{Writer: &text, pretty: true, width: 80})
+	f.has(text.String(), "\n    Request  a long", "\n    Plan     a long", "\n    Pending  a long")
 	// The commands it suggests can be pasted.
 	f.has(text.String(), "git trace resume "+id, "git trace show "+id)
+	text.Reset()
+	run([]string{"start", "-m", "Another"}, view{Writer: &text, pretty: true, width: 80})
+	f.has(text.String(), "\n    Request  Another", "instead:\n  git trace resume "+id)
 }
 
 func TestInstall(t *testing.T) {

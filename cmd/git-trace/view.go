@@ -85,10 +85,24 @@ func (v view) row(label, labelCode string, indent int, text, code string) {
 		fmt.Fprintln(v, label+clean(text))
 		return
 	}
-	label = v.paint(labelCode, label) + strings.Repeat(" ", max(indent-utf8.RuneCountInString(label), 0))
+	v.cell(v.paint(labelCode, label)+strings.Repeat(" ", max(indent-utf8.RuneCountInString(label), 0)), indent, text, code)
+}
+
+// cell prints wrapped text beside a label that takes up indent columns.
+func (v view) cell(label string, indent int, text, code string) {
 	for _, line := range wrap(clean(text), v.width-indent) {
 		fmt.Fprintln(v, strings.TrimRight(label+v.paint(code, line), " "))
 		label = strings.Repeat(" ", indent)
+	}
+}
+
+// column is the width of the names of fields, so that their values line up.
+const column = 9
+
+// field prints a named value, such as the reason for a change. Empty values are left out.
+func (v view) field(indent int, name, value, code string) {
+	if value != "" {
+		v.row(strings.Repeat(" ", indent)+name, dim, indent+column, value, code)
 	}
 }
 
@@ -107,15 +121,20 @@ func wrap(text string, width int) (lines []string) {
 	return append(lines, line)
 }
 
-// files prints up to n files with their line counts in columns.
+// files prints up to n files with their line counts in columns, as a field.
 func (v view) files(indent int, files []File, n int) {
+	name := "Files"
+	if len(files) == 1 {
+		name = "File"
+	}
+	margin := strings.Repeat(" ", indent) + v.paint(dim, name) + strings.Repeat(" ", column-len(name))
+	indent += column
 	shown := files[:min(n, len(files))]
 	longest := 0
 	for _, f := range shown {
 		longest = max(longest, utf8.RuneCountInString(f.Path))
 	}
 	longest = max(min(longest, v.width-indent-14), 8)
-	margin := strings.Repeat(" ", indent)
 	for _, f := range shown {
 		path := []rune(clean(f.Path))
 		if len(path) > longest {
@@ -135,6 +154,7 @@ func (v view) files(indent int, files []File, n int) {
 			line = strings.TrimRight(line, " ") + "  binary"
 		}
 		fmt.Fprintln(v, strings.TrimRight(line, " "))
+		margin = strings.Repeat(" ", indent)
 	}
 	if more := len(files) - len(shown); more > 0 {
 		fmt.Fprintln(v, margin+v.paint(dim, fmt.Sprintf("and %d more", more)))
@@ -207,20 +227,18 @@ func (v view) group(g group, agent string, n int) {
 	symbol, code := mark(g.state)
 	fmt.Fprintln(v)
 	if g.state == "done" {
-		v.row("  "+symbol, code, 4, first.What, "")
+		v.cell("  "+v.paint(code, symbol)+" "+v.paint(dim, "What")+strings.Repeat(" ", column-4), 4+column, first.What, "")
 	} else {
 		v.row("  "+symbol, code, 4, strings.ToUpper(g.state[:1])+g.state[1:], code)
 		if first.What != "" {
-			v.row("", "", 4, "Last recorded: "+first.What, dim)
+			v.field(4, "What", "Last recorded: "+first.What, "")
 		}
 	}
-	if first.Why != "" {
-		v.row("", "", 4, first.Why, dim)
+	v.field(4, "Why", first.Why, "")
+	if g.agent != agent {
+		v.field(4, "By", g.agent, "")
 	}
-	if g.agent != "" && g.agent != agent {
-		v.row("", "", 4, "by "+g.agent, dim)
-	}
-	v.files(6, g.files, n)
+	v.files(4, g.files, n)
 }
 
 // task prints a task with up to n files for each reason.
@@ -249,14 +267,12 @@ func (v view) head(t *Task, plan bool, long int) {
 		return
 	}
 	symbol, code := mark(t.state())
-	v.row(symbol+" "+t.ID, code, 11, prompt, bold)
-	fmt.Fprintln(v, strings.Repeat(" ", 11)+v.paint(code, strings.TrimSuffix(t.state(), ", follow-up pending"))+v.paint(dim, " · "+clean(t.agent)+" · "+age(t.active)))
-	if plan && t.plan != "" {
-		v.row("  Plan", dim, 11, intent, "")
+	v.row(symbol+" Task "+t.ID, code, 15, strings.TrimSuffix(t.state(), ", follow-up pending")+" · "+t.agent+" · "+age(t.active), dim)
+	v.field(4, "Request", prompt, bold)
+	if plan {
+		v.field(4, "Plan", intent, "")
 	}
-	if t.pending != "" {
-		v.row("  Pending", dim, 11, pending, "")
-	}
+	v.field(4, "Pending", pending, "")
 }
 
 // short prints a finished task on one line.
