@@ -10,10 +10,9 @@ import (
 // A git commit is matched to records by file content, not by a stored link. So the match
 // survives amend, rebase and squash as long as a file ends up with the content that was recorded.
 
-const absent = "0000000000000000000000000000000000000000"
-
-// version is one recorded change of a file, as the blob IDs before and after it.
-type version struct {
+// revision is one recorded change of a file, as the blob IDs before and after it.
+// An empty ID means that the file did not exist.
+type revision struct {
 	entry    Entry
 	old, new string
 }
@@ -23,16 +22,24 @@ func raw(text string) (out [][3]string) {
 	for _, line := range strings.Split(text, "\n") {
 		meta, path, ok := strings.Cut(line, "\t")
 		if f := strings.Fields(meta); ok && len(f) == 5 && strings.HasPrefix(meta, ":") {
-			out = append(out, [3]string{path, f[2], f[3]})
+			out = append(out, [3]string{path, blobID(f[2]), blobID(f[3])})
 		}
 	}
 	return out
 }
 
+// blobID turns the zeros git prints for a missing file into an empty ID.
+func blobID(id string) string {
+	if strings.Trim(id, "0") == "" {
+		return ""
+	}
+	return id
+}
+
 func (r repo) blob(commit, path string) string {
 	out, err := r.run(true, "", "rev-parse", "-q", "--verify", commit+":"+path)
 	if err != nil {
-		return absent
+		return ""
 	}
 	return out
 }
@@ -40,7 +47,7 @@ func (r repo) blob(commit, path string) string {
 // committed returns the latest commit on the current branch that gave a file this content.
 func (r repo) committed(path, blob string) string {
 	args := []string{"log", "--format=%x1e%h", "--raw", "--no-abbrev", "--no-renames", "HEAD", "--", ":(top,literal)" + path}
-	if blob != absent {
+	if blob != "" {
 		args = slices.Insert(args, 1, "--find-object="+blob)
 	}
 	// Git fails here when it has never seen the content, which means it is not committed.
@@ -57,19 +64,19 @@ func (r repo) committed(path, blob string) string {
 }
 
 // versions lists the recorded changes of every file, oldest first.
-func (r repo) versions() map[string][]version {
+func (r repo) versions() map[string][]revision {
 	changes := map[string][][3]string{}
 	for _, item := range strings.Split(r.own("log", "--min-parents=1", "--format=%x1e%H", "--raw", "--no-abbrev", "--no-renames"), "\x1e") {
 		commit, diff, _ := strings.Cut(item, "\n")
 		changes[commit] = raw(diff)
 	}
-	out := map[string][]version{}
+	out := map[string][]revision{}
 	for _, e := range r.history() {
 		if e.Kind == "baseline" {
 			continue
 		}
 		for _, f := range e.Files {
-			v := version{entry: e}
+			v := revision{entry: e}
 			if i := slices.IndexFunc(changes[e.commit], func(c [3]string) bool { return c[0] == f.Path }); i >= 0 {
 				v.old, v.new = changes[e.commit][i][1], changes[e.commit][i][2]
 			} else {
@@ -83,9 +90,33 @@ func (r repo) versions() map[string][]version {
 	return out
 }
 
-// show prints the reasoning behind one git commit: each task, and under it each file change.
-func (r repo) show(commit string, out io.Writer) {
-	r.prepare()
+// show explains a task, a git commit or a record, whichever the name belongs to.
+func (r repo) show(name string, out io.Writer) {
+	history := r.history()
+	all := tasks(history)
+	for _, t := range all {
+		if t.ID != "" && t.ID == name {
+			r.attach(all)
+			r.print(out, t, true)
+			return
+		}
+	}
+	if _, err := r.run(false, "", "rev-parse", "-q", "--verify", "--end-of-options", name+"^{commit}"); err == nil {
+		r.reasons(name, out)
+		return
+	}
+	for _, e := range history {
+		if len(name) >= 4 && strings.HasPrefix(e.commit, name) {
+			r.line(out, e)
+			fmt.Fprintln(out, r.own("show", "--format=", "--no-ext-diff", "--no-renames", e.commit))
+			return
+		}
+	}
+	fail("%s is not a git commit, a record or a task", name)
+}
+
+// reasons prints what led to one git commit: each task, and under it each file change.
+func (r repo) reasons(commit string, out io.Writer) {
 	title, err := r.run(false, "", "log", "-1", "--format=%h %s", "--end-of-options", commit)
 	check(err)
 	fmt.Fprintln(out, "commit "+title)
@@ -131,7 +162,10 @@ func (r repo) show(commit string, out io.Writer) {
 		if t.ID == "" || found[t.ID] == nil {
 			continue
 		}
-		fmt.Fprintf(out, "trace %s, task %s [%s] %s\n  prompt: %s\n  plan: %s\n", t.commit[:8], t.ID, t.state(), t.agent, clip(t.prompt, 300), clip(t.plan, 300))
+		fmt.Fprintf(out, "task %s [%s] %s\n  prompt: %s\n", t.ID, t.state(), t.agent, clip(t.prompt, 300))
+		if t.plan != "" {
+			fmt.Fprintf(out, "  plan: %s\n", clip(t.plan, 300))
+		}
 		print(found[t.ID])
 	}
 	if found[""] != nil {

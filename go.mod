@@ -1,3 +1,3 @@
-module example.com/trace
+module github.com/AbhigyanSrivastav/trace
 
-go 1.26.5
+go 1.24

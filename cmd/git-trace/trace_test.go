@@ -1,0 +1,409 @@
+package main
+
+import (
+	"bytes"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"testing"
+	"time"
+)
+
+type fixture struct {
+	*testing.T
+	dir string
+}
+
+func newFixture(t *testing.T) fixture {
+	t.Helper()
+	f := fixture{t, t.TempDir()}
+	t.Chdir(f.dir)
+	f.as("", "")
+	f.git("init", "-q")
+	f.git("config", "user.name", "Dana")
+	f.git("config", "user.email", "dana@example.com")
+	f.write("old.txt", "one\n")
+	f.commit("base", ".")
+	return f
+}
+
+// as sets who runs the next commands. No agent means a person.
+func (f fixture) as(agent, session string) {
+	f.Helper()
+	for _, name := range []string{"CLAUDE_CODE_SESSION_ID", "CLAUDECODE", "CODEX_THREAD_ID", "CODEX_SANDBOX"} {
+		f.Setenv(name, "")
+	}
+	switch agent {
+	case "claude-code":
+		f.Setenv("CLAUDE_CODE_SESSION_ID", session)
+	case "codex":
+		f.Setenv("CODEX_THREAD_ID", session)
+	}
+}
+func (f fixture) git(args ...string) string {
+	f.Helper()
+	out, err := exec.Command("git", args...).CombinedOutput()
+	if err != nil {
+		f.Fatalf("git %v: %v\n%s", args, err, out)
+	}
+	return string(out)
+}
+func (f fixture) commit(message string, paths ...string) {
+	f.Helper()
+	f.git(append([]string{"add", "-A", "--"}, paths...)...)
+	f.git("commit", "-qm", message)
+}
+func (f fixture) head() string { return strings.TrimSpace(f.git("rev-parse", "--short", "HEAD")) }
+func (f fixture) write(name, text string) {
+	f.Helper()
+	path := filepath.Join(f.dir, name)
+	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+		f.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(text), 0600); err != nil {
+		f.Fatal(err)
+	}
+}
+func (f fixture) remove(name string) {
+	f.Helper()
+	if err := os.Remove(filepath.Join(f.dir, name)); err != nil {
+		f.Fatal(err)
+	}
+}
+func (f fixture) trace(args ...string) string {
+	f.Helper()
+	var out bytes.Buffer
+	defer func() {
+		f.Helper()
+		if err := recover(); err != nil {
+			f.Fatalf("git trace %q: %v\n%s", args, err, out.String())
+		}
+	}()
+	run(args, &out)
+	return out.String()
+}
+func (f fixture) start(args ...string) (id, out string) {
+	f.Helper()
+	out = f.trace(append([]string{"start", "-m"}, args...)...)
+	return regexp.MustCompile(`^task (\w+)`).FindStringSubmatch(out)[1], out
+}
+func (f fixture) has(got string, want ...string) {
+	f.Helper()
+	for _, w := range want {
+		if !strings.Contains(got, w) {
+			f.Fatalf("missing %q in:\n%s", w, got)
+		}
+	}
+}
+func (f fixture) lacks(got string, unwanted ...string) {
+	f.Helper()
+	for _, w := range unwanted {
+		if strings.Contains(got, w) {
+			f.Fatalf("unexpected %q in:\n%s", w, got)
+		}
+	}
+}
+func (f fixture) fails(want string, args ...string) {
+	f.Helper()
+	defer func() {
+		f.Helper()
+		err, ok := recover().(failure)
+		if !ok {
+			f.Fatalf("git trace %q should fail with a clear message, got %v", args, err)
+		}
+		f.has(string(err), want)
+	}()
+	run(args, &bytes.Buffer{})
+}
+
+func TestFinishedWork(t *testing.T) {
+	f := newFixture(t)
+	f.as("claude-code", "a82f31c0-1111")
+	id, _ := f.start("secure the login", "-m", "rotate tokens")
+	f.write("src/auth.ts", "a\nb\n")
+	f.write("src/with space é.txt", strings.Repeat("large\n", 10000))
+	f.write(".env", "SECRET=1")
+	f.remove("old.txt")
+	t.Chdir(filepath.Join(f.dir, "src")) // Paths are relative to the caller, as in git.
+	f.has(f.trace("diff"), "-one", "new file: src/auth.ts", "new file: src/with space é.txt")
+	out := f.trace("commit", "auth.ts", "-m", "Rotate tokens", "-m", "Stop reuse")
+	f.has(out, "[task "+id+"] Rotate tokens", "src/auth.ts (+2 -0)", "changed but not recorded: old.txt, src/with space é.txt")
+	f.lacks(out, ".env", ".trace")
+	// Without paths, everything that changed is recorded.
+	out = f.trace("commit", "--done", "-m", "Cleanup", "-m", "Unused", "--pending", "integration tests")
+	f.has(out, "old.txt (+0 -1), src/with space é.txt (+10000 -0)")
+	f.lacks(out, "not recorded", "without a reason")
+
+	f.has(f.trace("blame", "auth.ts"), "file: src/auth.ts", "agent: claude-code", "session: a82f31c0", "status: uncommitted", "lines: +2 -0",
+		"what: Rotate tokens\nwhy: Stop reuse", "related: old.txt, src/with space é.txt", "secure the login", "pending: integration tests")
+	f.has(f.trace("blame", "../old.txt"), "lines: +0 -1", "why: Unused")
+	out = f.trace("log", "-p", "auth.ts")
+	f.has(out, "Rotate tokens. Why: Stop reuse", "+b", "[task "+id+"]")
+	f.lacks(out, "Cleanup")
+	if got := f.trace("log", "-n", "1"); strings.Contains(got, "Rotate") || !strings.Contains(got, "Cleanup") {
+		t.Fatal(got)
+	}
+	record := strings.Fields(f.trace("log", "auth.ts"))[0]
+	f.has(f.trace("show", record), "Rotate tokens", "+b")
+	f.has(f.trace("show", id), "secure the login", "src/auth.ts (+2 -0) [done]")
+	t.Chdir(f.dir)
+	f.has(f.trace("status"), "[done, follow-up pending]", "plan: rotate tokens", "pending: integration tests", "src/auth.ts (+2 -0) [done] claude-code: Rotate tokens. Why: Stop reuse")
+
+	f.as("codex", "codex-1")
+	next, out := f.start("next", "src/auth.ts", "new.go")
+	f.has(out, "unfinished: "+id+", claude-code", "git trace resume "+id, "src/auth.ts: claude-code, 0m ago. Rotate tokens")
+	f.lacks(out, "new.go")
+	f.has(f.trace("resume", id), "claude-code finished this 0m ago")
+	f.trace("done")
+	out = f.trace("status")
+	f.has(out, "task "+id+" [done] codex")
+	f.lacks(out, next, "plan:") // The unused task is dropped, and finished work is short.
+
+	if got := f.git("status", "--short"); strings.Contains(got, ".trace") || strings.Contains(got, "A ") {
+		t.Fatalf("user's repo was touched:\n%s", got)
+	}
+}
+
+// People use the same commands, and do not have to start a task first.
+func TestPerson(t *testing.T) {
+	f := newFixture(t)
+	for _, args := range [][]string{{"status"}, {"log"}, {"show"}, {"diff"}, {"blame", "old.txt"}, {"resume"}, {"done"}} {
+		f.has(f.trace(args...), "No Trace records")
+	}
+	if _, err := os.Stat(".trace"); err == nil {
+		t.Fatal("reading created a history")
+	}
+	f.write("old.txt", "one\ntwo\n")
+	f.write("new.txt", "x\n")
+	f.has(f.trace("commit", "-m", "Second line"), "Second line", "new.txt (+1 -0), old.txt (+1 -0)")
+	f.has(f.trace("blame", "old.txt"), "agent: Dana", "what: Second line", "[done]")
+	f.fails("nothing to record", "commit", "-m", "again")
+	f.write("-odd", "x\n")
+	f.has(f.trace("commit", "-m", "Odd name", "--", "-odd"), "-odd (+1 -0)")
+	f.trace("start", "--agent", "cursor", "-m", "other agent")
+	f.write("new.txt", "y\n")
+	f.has(f.trace("commit", "--agent", "cursor", "--done", "-m", "Y"), "new.txt")
+	f.has(f.trace("log", "-n", "1"), "cursor")
+}
+
+func TestErrorsAndHelp(t *testing.T) {
+	f := newFixture(t)
+	f.has(f.trace(), "git trace commit")
+	f.has(f.trace("commit", "-h"), "git trace commit")
+	f.has(f.trace("--version"), "git-trace ")
+	f.fails("not a trace command", "push")
+	f.fails("flag provided but not defined", "log", "--graph")
+	f.fails("commit needs -m", "commit")
+	f.fails("start needs -m", "start")
+	f.trace("start", "-m", "x")
+	f.fails("nothing to record", "commit", "-m", "x")
+	f.fails("no task nope", "commit", "--task", "nope", "-m", "x")
+	f.fails("not a git commit, a record or a task", "show", "nope")
+	f.fails("outside this repository", "blame", filepath.Join(f.dir, "..", "x"))
+	f.fails("typo.txt", "commit", "-m", "x", "typo.txt")
+	f.lacks(f.trace("log"), "typo")
+	t.Chdir(t.TempDir())
+	f.fails("not inside a git repository", "status")
+}
+
+func TestReasonsBehindCommits(t *testing.T) {
+	f := newFixture(t)
+	f.as("claude-code", "1")
+	a, _ := f.start("first prompt", "-m", "the plan")
+	f.write("a.txt", "1\n")
+	f.trace("commit", "-m", "Draft", "-m", "Get going")
+	f.write("a.txt", "1\n2\n")
+	f.write("b.txt", "b\n")
+	f.trace("commit", "a.txt", "-m", "Second line", "-m", "Was missing")
+	f.trace("commit", "--done", "-m", "Helper", "-m", "Used by a")
+	f.commit("one", "a.txt")
+	out := f.trace("show")
+	// The draft was never committed by itself, but it is part of this commit.
+	f.has(out, "commit "+f.head()+" one", "task "+a+" [done] claude-code", "prompt: first prompt", "plan: the plan", "Draft. Why: Get going", "Second line. Why: Was missing")
+	f.lacks(out, "b.txt", "no recorded reason")
+	f.has(f.trace("blame", "a.txt"), "status: committed in "+f.head())
+	f.has(f.trace("blame", "b.txt"), "status: uncommitted")
+
+	f.as("codex", "2")
+	b, _ := f.start("second prompt")
+	f.write("a.txt", "3\n")
+	f.trace("commit", "--done", "-m", "Replaced", "-m", "Simpler")
+	f.remove("old.txt")
+	f.write("hand.txt", "by hand\n")
+	f.commit("two", ".")
+	out = f.trace("show", "HEAD")
+	f.has(out, "task "+b, "Replaced", "task "+a, "Helper", "no recorded reason matches: hand.txt, old.txt")
+	f.lacks(out, "Draft")
+
+	// New SHAs, same content: squash both commits into one.
+	f.git("reset", "-q", "--soft", "HEAD~2")
+	f.git("commit", "-qm", "squashed")
+	f.has(f.trace("show"), "Draft", "Second line", "Replaced", "Helper")
+	for _, record := range strings.Split(f.trace("blame", "a.txt"), "\n\n") {
+		f.has(record, "status: committed in "+f.head())
+	}
+}
+
+// The agent's credits run out after it recorded one file and changed another.
+func TestInterruptedWorkIsResumed(t *testing.T) {
+	f := newFixture(t)
+	f.as("claude-code", "first")
+	id, _ := f.start("split the parser", "lexer.go", "parser.go", "parser_test.go", "--pending", "lexer, parser, tests")
+	f.write("lexer.go", "lexer\n")
+	f.trace("commit", "-m", "New lexer", "-m", "First half of the split", "--pending", "parser, tests")
+	f.write("parser.go", "half\n")
+	f.has(f.trace("status"), "task "+id+" [open] claude-code", "pending: parser, tests", "lexer.go (+1 -0) [done]",
+		"parser.go [in progress, not recorded]", "parser_test.go [not started]")
+
+	f.as("codex", "second")
+	out := f.trace("resume")
+	f.has(out, "claude-code was active on this", "pending: parser, tests", "New lexer. Why: First half", "parser.go (+1 -0) [in progress, not recorded]")
+	f.write("parser.go", "half\nrest\n")
+	f.has(f.trace("diff", "parser.go"), "+rest")
+	// The first session turns out to be alive.
+	f.as("claude-code", "first")
+	f.fails("codex has continued task "+id, "commit", "-m", "Mine")
+	f.as("codex", "second")
+	f.trace("commit", "--done", "-m", "Second half", "-m", "Claude was cut off")
+	// Codex is credited with its own line only.
+	newest, older, _ := strings.Cut(f.trace("blame", "parser.go"), "\n\n")
+	f.has(newest, "agent: codex", "session: second", "lines: +1 -0")
+	f.has(older, "not recorded, probably from task "+id)
+	f.lacks(older, "why:")
+	f.has(f.trace("blame", "lexer.go"), "agent: claude-code", "session: first")
+	f.has(f.trace("show", id), "First half", "parser.go (+1 -0) [done] codex: Second half. Why: Claude was cut off", "[done]")
+	f.lacks(f.trace("show", id), "not started")
+}
+
+// A half-written file that the next agent does not mention must not get another file's reason.
+func TestLeftoversStayWithoutAReason(t *testing.T) {
+	f := newFixture(t)
+	f.as("claude-code", "first")
+	id, _ := f.start("two files")
+	f.write("half.txt", "half\n")
+	f.as("codex", "second")
+	f.trace("resume")
+	f.write("other.txt", "x\n")
+	f.has(f.trace("commit", "--done", "-m", "Other", "-m", "Asked"), "without a reason: half.txt", "--task "+id)
+	f.lacks(f.trace("blame", "half.txt"), "what:")
+	f.trace("commit", "--task", id, "--done", "-m", "Checked", "-m", "Was complete", "half.txt")
+	f.has(f.trace("blame", "half.txt"), "what: Checked", "nothing new since the entry before it")
+}
+
+func TestUnknownAuthors(t *testing.T) {
+	f := newFixture(t)
+	f.write("old.txt", "before\n")
+	f.as("claude-code", "1")
+	a, out := f.start("first", "old.txt")
+	// Changes from before the first use are not credited to the first agent.
+	f.has(out, "old.txt: not recorded, author unknown")
+	f.as("codex", "2")
+	b, _ := f.start("second")
+	f.write("who.txt", "x\n")
+	f.has(f.trace("status"), "author unknown: who.txt")
+	f.as("gemini", "")
+	f.trace("start", "--agent", "gemini", "-m", "third")
+	f.has(f.trace("blame", "who.txt"), "author unknown, while these tasks were open: ", a, b)
+}
+
+// Parallel subagents share one session ID.
+func TestParallelTasksInOneSession(t *testing.T) {
+	f := newFixture(t)
+	f.as("claude-code", "one")
+	a, _ := f.start("first", "a.txt")
+	b, out := f.start("second", "b.txt")
+	f.has(out, "unfinished: "+a)
+	f.write("a.txt", "a\n")
+	f.write("b.txt", "b\n")
+	f.write("c.txt", "c\n")
+	out = f.trace("status")
+	f.has(out, a+" [open]", b+" [open]", "a.txt [in progress", "b.txt [in progress", "author unknown: c.txt")
+	f.fails("several open tasks, add --task with one of: "+a, "commit", "-m", "A")
+	// Without paths, only planned files are safe to credit while another task is open.
+	out = f.trace("commit", "--task", a, "--done", "-m", "A", "-m", "Asked")
+	f.has(out, " a.txt (+1 -0)\n", "left out, because another task is open: b.txt, c.txt")
+	c, _ := f.start("third, which turns out to be the second")
+	f.trace("resume", b)
+	out = f.trace("status")
+	f.has(out, a+" [done]", b+" [open]")
+	f.lacks(out, c)
+	f.write("d.txt", "d\n")
+	f.trace("commit", "--task", c, "-m", "D", "-m", "Still at work after all", "d.txt")
+	f.has(f.trace("status"), c+" [open]")
+	f.write("e.txt", "e\n")
+	f.fails("another task is open, so these may not be yours: e.txt", "commit", "--task", c, "-m", "E")
+}
+
+func TestStates(t *testing.T) {
+	work := Task{ID: "a", open: true, active: time.Now(), planned: []string{"x", "y"},
+		entries: []Entry{{Kind: "unrecorded", Files: []File{{Path: "x"}}}}}
+	if got := work.children(); work.state() != "open" || got[0].state != "in progress, not recorded" || got[1].state != "not started" {
+		t.Fatalf("%s %+v", work.state(), got)
+	}
+	work.active = time.Now().Add(-2 * idle)
+	if got := work.children(); work.state() != "interrupted" || got[0].state != "interrupted, not recorded" {
+		t.Fatalf("%s %+v", work.state(), got)
+	}
+}
+
+// File IDs must match the user's repo, whatever its object format and line endings, and even before its first commit.
+func TestRepoVariants(t *testing.T) {
+	for _, format := range []string{"sha1", "sha256"} {
+		dir := t.TempDir()
+		t.Chdir(dir)
+		f := fixture{t, dir}
+		f.as("claude-code", "1")
+		f.git("init", "-q", "--object-format="+format)
+		f.git("config", "core.autocrlf", "true")
+		f.write("a.txt", "a\r\n") // No commit yet.
+		f.trace("start", "-m", "x")
+		f.write("b.txt", "b\r\n")
+		f.trace("commit", "--done", "-m", "B")
+		f.git("add", "-A")
+		f.git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "c")
+		f.has(f.trace("show"), "B", "b.txt", "no recorded reason matches: a.txt")
+		f.lacks(f.trace("status"), "not recorded")
+	}
+}
+
+func TestInstall(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("PATH", t.TempDir())
+	f := fixture{t, home}
+	f.has(f.trace("install"), "installed", "PATH")
+	f.trace("install")
+	for _, p := range skillFiles() {
+		if b, err := os.ReadFile(p); err != nil || !bytes.Equal(b, skill) {
+			t.Fatal("skill not installed")
+		}
+	}
+	mine := filepath.Join(filepath.Dir(skillFiles()[0]), "notes.txt")
+	if err := os.WriteFile(mine, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	f.trace("uninstall")
+	if _, err := os.Stat(mine); err != nil {
+		t.Fatal("removed a file of the user")
+	}
+	if _, err := os.Stat(filepath.Dir(skillFiles()[1])); !os.IsNotExist(err) {
+		t.Fatal("skill left behind")
+	}
+	if err := os.MkdirAll(filepath.Dir(skillFiles()[1]), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(skillFiles()[1], []byte("mine"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	f.fails("a different skill", "install")
+	if b, _ := os.ReadFile(skillFiles()[1]); fmt.Sprintf("%s", b) != "mine" {
+		t.Fatal("replaced someone else's skill")
+	}
+	if _, err := os.Stat(skillFiles()[0]); err == nil {
+		t.Fatal("half installed")
+	}
+}

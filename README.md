@@ -1,55 +1,87 @@
 # Trace
 
-Trace is a ledger that coding agents keep for each other. Git stores what changed. Trace stores which agent changed it, for which prompt, why, and what is still unfinished, including work that was never committed.
+**Git remembers what changed. Trace remembers who asked for it, why, and what is still unfinished.**
 
-It is one program and one skill. There are no hooks, no setup per repo, and no AI calls.
+When you move between Claude Code, Codex and your own editing, each one starts without knowing what the others did. Trace is a ledger they share. It works like Git, covers work that is not committed yet, and lets any agent pick up where another one stopped, even if that one ran out of credits halfway through a file.
+
+```console
+$ git trace status
+- task 7f3a01 [interrupted] claude-code, last active 2 days ago
+  prompt: Users stay logged in after logout
+  plan: Rotate refresh tokens, reject old ones
+  * src/auth.ts (+24 -3) [done] claude-code: Added refresh token rotation. Why: Prevent reuse of expired sessions
+  * src/token.ts [interrupted, not recorded]
+  * src/session.ts [not started]
+```
+
+Then tell any agent: **"check my trace and start what's left"**.
+
+Trace is one small program plus a skill that teaches agents to use it. There is no service, no account, no setup per repository, and no AI call.
 
 ## Install
 
-Needs Git, and Go to build it. From this folder:
+You need Git. On macOS, Linux, or Windows with Git Bash:
 
-```bash
-go run . install
+```sh
+curl -fsSL https://github.com/AbhigyanSrivastav/trace/releases/latest/download/install.sh | sh
 ```
 
-This puts the program in `~/.trace/trace` and the skill in `~/.claude/skills/trace` (Claude Code) and `~/.agents/skills/trace` (Codex). Then open any git repo with either agent and work as usual.
+With Go:
 
-`go run . uninstall` removes all three. Recorded history stays in each repo.
+```sh
+go install github.com/AbhigyanSrivastav/trace/cmd/git-trace@latest
+git trace install
+```
+
+Either way you get the `git trace` command, and the skill in `~/.claude/skills/trace` for Claude Code and `~/.agents/skills/trace` for Codex. Other agents that read `~/.agents/skills` can use it too. To upgrade, run the same command again. To remove the program and the skill, run `git trace uninstall`.
 
 ## Use
 
-You talk to your agent:
+Work with your agent as usual. It records by itself. You can ask it:
 
 - "check my trace and start what's left"
 - "who changed auth.ts, and why?"
 - "why was commit 3f2c91a made?"
 
-Or run it yourself. Use the full path, because macOS has an unrelated `/usr/bin/trace`.
+Or use it yourself:
 
-| Command | Shows |
+| Command | What it does |
 |---|---|
-| `~/.trace/trace status` | Unfinished tasks with the state of each file, then finished ones |
-| `~/.trace/trace blame FILE` | Who last changed a file, what, why, and the commit it is in |
-| `~/.trace/trace log PATH` | The recorded diffs, and any half-finished change |
-| `~/.trace/trace show COMMIT` | The prompts and reasons behind a git commit |
+| `git trace status` | Shows unfinished tasks, and changes that nobody recorded |
+| `git trace log [-p] [PATH]` | Lists recorded changes, with diffs if you add `-p` |
+| `git trace show [COMMIT]` | Shows the requests and reasons behind a Git commit |
+| `git trace diff [PATH]` | Shows changes that are not recorded yet |
+| `git trace blame FILE` | Shows who last changed a file, what, why, and in which commit |
+| `git trace commit -m WHAT -m WHY` | Records your own changes |
 
-Agents also use `start`, `record`, `done` and `resume`. Run `~/.trace/trace` for their arguments.
+Git has no notion of a task, so Trace adds `start`, `resume` and `done`. Run `git trace help` for all options. Use `git trace help` rather than `git trace --help`, which Git turns into a search for a manual page.
 
 ## How it works
 
-A task is the parent: your prompt, the agent's plan, what is pending, and a state. Its children are files, each with what changed, why, and its own state: done, in progress, interrupted or not started. Any agent can resume a task that another one started.
+A task holds the request, the plan, what is pending, and a state. Under it, each changed file has what changed, why, and its own state: done, in progress, interrupted or not started. The agent opens the task before its first edit and records each piece of work as it finishes, so an interrupted session leaves a usable trail.
 
-The agent names the files it expects to change before its first edit, and records each file when it is done. So if a session dies, for example because credits ran out, the next agent sees where it stopped. Trace works out file states, diffs, times and related files by itself.
+Records are ordinary Git commits in a separate repository inside `.trace`. That folder ignores itself, and Trace never touches your branches, staging area, stash or files. It is not inside `.git` because some agent sandboxes do not allow writing there.
 
-Every record is a normal Git commit with its own SHA, in a separate Git repo in the `.trace` folder. That folder ignores itself, and your branches, staging area and files are not touched. It is not inside `.git` because Codex's sandbox does not let commands write there.
-
-Reasons are matched to your commits by file content. They are still found after an amend, a rebase or a squash, as long as the file ends up with the recorded content.
+Reasons are matched to your commits by file content, so they survive amend, rebase and squash as long as a file ends up with the content that was recorded.
 
 ## Limits
 
-- Recording depends on the agent following the skill. If it does not, the change still shows up as "not recorded", without a reason. If exactly one task is open, Trace says the change probably belongs to it.
-- If a file was edited again before the commit, or only partly staged, `show` says that no recorded reason matches.
-- A task without activity for 30 minutes is called interrupted. Trace cannot tell whether its agent is still running.
-- Files ignored by Git are not recorded, and neither are likely secrets: `.env`, `.env.*`, `*.pem` and `*.key`.
-- Prompts, reasons and file contents are stored in plain text in `.trace` on this machine. They are not pushed, and clones and other worktrees do not see them. `git clean -fdx` deletes them.
-- The first `start` in a repo stores a compressed copy of every file, so it takes longer and uses disk space.
+- Agents decide when to load a skill. If one does not record a change, it still shows up as not recorded, without a reason.
+- If a file was edited again before you committed it, or only part of it was staged, `git trace show` says that no recorded reason matches.
+- A task is called interrupted after 30 minutes without activity. Trace cannot see whether its agent is still running.
+- With several open tasks, `git trace commit` without paths only records files that the task planned, and lists the rest.
+- `git trace blame` works per file, not per line.
+
+## Privacy
+
+Everything stays on your machine, in plain text, in `.trace`: requests, reasons, and the contents of files as they were recorded. Nothing is sent or pushed. Files that Git ignores are left out, and so are untracked `.env`, `.env.*`, `*.pem` and `*.key` files. To delete the history of a repository, delete its `.trace` folder. `git clean -fdx` deletes it too.
+
+## Develop
+
+```sh
+go test ./...
+go build -o ~/.local/bin/git-trace ./cmd/git-trace && git trace install
+scripts/build.sh v0.0.0   # release archives in dist/
+```
+
+Pushing a tag such as `v0.1.0` builds and publishes a release.

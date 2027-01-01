@@ -12,7 +12,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 )
 
@@ -43,26 +42,32 @@ type File struct {
 }
 
 func open() repo {
-	cmd := exec.Command("git", "rev-parse", "--show-toplevel")
-	out, err := cmd.Output()
+	if _, err := exec.LookPath("git"); err != nil {
+		fail("git is not installed or not on PATH")
+	}
+	out, err := exec.Command("git", "rev-parse", "--show-toplevel").Output()
 	if err != nil {
-		panic("not inside a git repository")
+		fail("not inside a git repository")
 	}
-	root := strings.TrimRight(string(out), "\n")
+	root := filepath.FromSlash(strings.TrimRight(string(out), "\r\n"))
 	if home, err := os.UserHomeDir(); err == nil && home == root {
-		panic("the home folder is a git repository, and Trace does not record all of it")
+		fail("this repository is your whole home folder, and Trace does not record that")
 	}
-	r := repo{root, filepath.Join(root, ".trace")}
-	check(os.MkdirAll(r.dir, 0700))
-	check(os.WriteFile(filepath.Join(r.dir, ".gitignore"), []byte("*\n"), 0600))
-	return r
+	return repo{root, filepath.Join(root, ".trace")}
+}
+
+func (r repo) exists() bool {
+	_, err := r.run(true, "", "rev-parse", "-q", "--verify", "HEAD")
+	return err == nil
 }
 
 func (r repo) locked(f func()) {
-	lock, err := os.OpenFile(filepath.Join(r.dir, "lock"), os.O_CREATE|os.O_RDWR, 0600)
+	check(os.MkdirAll(r.dir, 0700))
+	check(os.WriteFile(filepath.Join(r.dir, ".gitignore"), []byte("*\n"), 0600))
+	file, err := os.OpenFile(filepath.Join(r.dir, "lock"), os.O_CREATE|os.O_RDWR, 0600)
 	check(err)
-	defer lock.Close()
-	check(syscall.Flock(int(lock.Fd()), syscall.LOCK_EX))
+	defer file.Close()
+	check(lock(file))
 	f()
 }
 
@@ -71,7 +76,7 @@ func (r repo) run(own bool, stdin string, args ...string) (string, error) {
 	base := []string{"-c", "color.ui=false", "-c", "core.quotepath=false"}
 	if own {
 		base = append(base, "--git-dir="+filepath.Join(r.dir, "git"), "--work-tree="+r.root,
-			"-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "advice.addEmbeddedRepo=false",
+			"-c", "commit.gpgsign=false", "-c", "core.hooksPath="+filepath.Join(r.dir, "git", "no-hooks"), "-c", "core.fsmonitor=false", "-c", "advice.addEmbeddedRepo=false",
 			"-c", "log.showSignature=false", "-c", "user.name=trace", "-c", "user.email=trace@localhost")
 	}
 	cmd := exec.Command("git", append(base, args...)...)
@@ -94,12 +99,19 @@ func (r repo) own(args ...string) string {
 	return out
 }
 
-// prepare creates the history on first use. It reports whether it did.
-func (r repo) prepare() bool {
-	first := false
-	if _, err := r.run(true, "", "rev-parse", "-q", "--verify", "HEAD"); err != nil {
-		r.own("init", "-q")
-		first = true
+// prepare creates the history on first use.
+func (r repo) prepare() {
+	first := !r.exists()
+	if first {
+		format, err := r.run(false, "", "rev-parse", "--show-object-format")
+		check(err)
+		r.own("init", "-q", "--object-format="+format)
+		// File contents must get the same IDs here as in the user's repo.
+		for _, key := range []string{"core.autocrlf", "core.eol", "core.filemode", "core.excludesFile"} {
+			if value, err := r.run(false, "", "config", "--get", key); err == nil {
+				r.own("config", key, value)
+			}
+		}
 	}
 	// Likely secrets stay out even when the repo forgot to ignore them.
 	ignore := "/.trace/\n.env\n.env.*\n*.pem\n*.key\n"
@@ -110,12 +122,19 @@ func (r repo) prepare() bool {
 	}
 	check(os.MkdirAll(filepath.Join(r.dir, "git", "info"), 0700))
 	check(os.WriteFile(filepath.Join(r.dir, "git", "info", "exclude"), []byte(ignore), 0600))
-	if first {
-		// This setting makes git write one pack instead of a file per file, which is far faster.
-		r.own("-c", "core.bigFileThreshold=1", "add", "-A")
-		r.commit(Entry{Kind: "baseline"})
+	if !first {
+		return
 	}
-	return first
+	// Begin at the user's last commit, so that changes made since then show up as not recorded.
+	_, err := r.run(true, "", "-c", "protocol.file.allow=always", "fetch", "-q", "--no-tags", "--depth=1", "file://"+filepath.ToSlash(r.root), "HEAD")
+	if err == nil {
+		_, err = r.run(true, "", "read-tree", "FETCH_HEAD")
+	}
+	if err != nil {
+		// There is no commit yet. This setting makes git write one pack instead of many files.
+		r.own("-c", "core.bigFileThreshold=1", "add", "-A")
+	}
+	r.commit(Entry{Kind: "baseline"})
 }
 
 func (r repo) commit(e Entry) {
@@ -173,7 +192,8 @@ type Task struct {
 	prompt, plan   string
 	planned        []string
 	pending        string
-	agent, session string // Whoever started or last resumed it.
+	agent, session string   // Whoever started or last resumed it.
+	replaced       []string // Sessions that had it before.
 	entries        []Entry
 	open           bool
 	active         time.Time
@@ -198,6 +218,9 @@ func tasks(history []Entry) (out []*Task) {
 						old.open = false
 					}
 				}
+			}
+			if t.session != "" && t.session != e.Session {
+				t.replaced = append(t.replaced, t.session)
 			}
 			t.agent, t.session, t.open = e.Agent, e.Session, true
 		case "record", "done":
@@ -239,14 +262,14 @@ func (r repo) rel(path string) string {
 	// Git reports the real path of the repo. The file and its folders may not exist yet.
 	for dir := filepath.Dir(abs); ; dir = filepath.Dir(dir) {
 		if real, err := filepath.EvalSymlinks(dir); err == nil {
-			abs = real + strings.TrimPrefix(abs, strings.TrimSuffix(dir, "/"))
+			abs = real + strings.TrimPrefix(abs, strings.TrimSuffix(dir, string(filepath.Separator)))
 			break
 		}
 	}
 	rel, err := filepath.Rel(r.root, abs)
-	check(err)
-	if rel == ".." || strings.HasPrefix(rel, "../") {
-		panic(path + " is outside this repository")
+	rel = filepath.ToSlash(rel)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, "../") {
+		fail("%s is outside this repository", path)
 	}
-	return filepath.ToSlash(rel)
+	return rel
 }
