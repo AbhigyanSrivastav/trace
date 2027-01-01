@@ -236,6 +236,17 @@ func TestErrorsAndHelp(t *testing.T) {
 	f.fails("not inside a git repository", "status")
 }
 
+func TestMistypedCommand(t *testing.T) {
+	for name, want := range map[string]string{
+		"logs": "log", "stauts": "status", "comit": "commit", "diffs": "diff", "instal": "install",
+		"push": "", "ls": "", "x": "", "history": "",
+	} {
+		if got := closest(name); got != want {
+			t.Errorf("closest(%q) = %q, want %q", name, got, want)
+		}
+	}
+}
+
 func TestReasonsBehindCommits(t *testing.T) {
 	f := newFixture(t)
 	f.as("claude-code", "1")
