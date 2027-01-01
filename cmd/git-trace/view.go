@@ -31,10 +31,8 @@ const (
 // terminal describes standard output.
 func terminal() view {
 	out := view{Writer: os.Stdout}
-	for _, name := range []string{"CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", "CODEX_SANDBOX"} {
-		if os.Getenv(name) != "" {
-			return out // Some agents run commands in a terminal of their own.
-		}
+	if name, _ := detect(); name != "" {
+		return out // Some agents run commands in a terminal of their own.
 	}
 	var ok bool
 	if out.width, out.height, ok = terminalSize(os.Stdout); !ok || os.Getenv("TERM") == "dumb" {

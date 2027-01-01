@@ -21,7 +21,7 @@ func raw(text string) (out [][3]string) {
 	for _, line := range strings.Split(text, "\n") {
 		meta, path, ok := strings.Cut(line, "\t")
 		if f := strings.Fields(meta); ok && len(f) == 5 && strings.HasPrefix(meta, ":") {
-			out = append(out, [3]string{path, blobID(f[2]), blobID(f[3])})
+			out = append(out, [3]string{unquote(path), blobID(f[2]), blobID(f[3])})
 		}
 	}
 	return out
@@ -76,8 +76,12 @@ func (r repo) versions() map[string][]revision {
 		}
 		for _, f := range e.Files {
 			v := revision{entry: e}
-			if i := slices.IndexFunc(changes[e.commit], func(c [3]string) bool { return c[0] == f.Path }); i >= 0 {
-				v.old, v.new = changes[e.commit][i][1], changes[e.commit][i][2]
+			change := changes[e.commit]
+			if len(change) == 0 {
+				change = changes[e.opened]
+			}
+			if i := slices.IndexFunc(change, func(c [3]string) bool { return c[0] == f.Path }); i >= 0 {
+				v.old, v.new = change[i][1], change[i][2]
 			} else {
 				// The change was swept up before its agent explained it.
 				v.old = r.blob(e.commit, f.Path)
@@ -108,7 +112,7 @@ func (r repo) show(name string, out view) {
 		if len(name) >= 4 && strings.HasPrefix(e.commit, name) {
 			out.record(e, 1000)
 			fmt.Fprintln(out)
-			fmt.Fprintln(out, r.own("show", "--format=", out.colors(), "--no-ext-diff", "--no-renames", e.commit))
+			fmt.Fprintln(out, r.patch(e, out.colors()))
 			return
 		}
 	}

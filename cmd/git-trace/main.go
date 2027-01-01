@@ -21,7 +21,7 @@ Look
   git trace log [PATH...]      Recorded changes, newest first. -p adds the diffs
   git trace show [COMMIT]      Why a git commit was made. Also takes a task ID
   git trace diff [PATH...]     Changes that are not recorded yet
-  git trace blame FILE         Who last changed a file, what, and why
+  git trace blame FILE[:LINE]  Who changed each line, or one line, and why
 
 Record
   git trace commit -m WHAT -m WHY [PATH...]
@@ -40,7 +40,7 @@ Options
   --done                       With commit: also close the task
   --pending TEXT               With start, commit or done: what is left for later
   --task ID                    Use this task, when you have several open
-  --agent NAME                 Who you are, if not Claude Code, Codex or a person
+  --agent NAME                 Who you are, if Trace does not detect your agent
   --all                        With status: every finished task
   -n N                         With log: how many records, 20 by default
 `
@@ -177,7 +177,7 @@ func run(args []string, out view) {
 		read(func(r repo) { r.diff(o.args, out) })
 	case "blame":
 		if len(o.args) != 1 {
-			fail("blame needs one file: git trace blame FILE")
+			fail("blame needs one file: git trace blame FILE or FILE:LINE")
 		}
 		read(func(r repo) { r.blame(o.args[0], out) })
 	case "start":

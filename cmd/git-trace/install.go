@@ -11,14 +11,24 @@ import (
 	"github.com/keeptrace/trace"
 )
 
-// skillFiles lists where Claude Code, and Codex and others, read a user's skills.
+// skillFiles lists where Claude Code, then Codex, Antigravity and others, read a user's skills.
 func skillFiles() []string {
 	home, err := os.UserHomeDir()
 	check(err)
-	return []string{
+	files := []string{
 		filepath.Join(home, ".claude", "skills", "trace", "SKILL.md"),
 		filepath.Join(home, ".agents", "skills", "trace", "SKILL.md"),
 	}
+	// The Antigravity IDE only documents this folder.
+	if config := filepath.Join(home, ".gemini", "config"); isDir(config) {
+		files = append(files, filepath.Join(config, "skills", "trace", "SKILL.md"))
+	}
+	return files
+}
+
+func isDir(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && info.IsDir()
 }
 
 // short writes the home folder as ~.
@@ -52,7 +62,7 @@ func install(out view) {
 		out.row("! ", yellow, 2, fmt.Sprintf("Git cannot find git-trace yet. Add %s to your PATH.", short(filepath.Dir(self))), "")
 		return
 	}
-	out.row("", "", 0, "Ready. Work with Claude Code or Codex in any git repository as usual, then run git trace status there.", "")
+	out.row("", "", 0, "Ready. Work with your agent in any git repository as usual, then run git trace status there.", "")
 }
 
 func uninstall(out view) {

@@ -13,21 +13,64 @@ import (
 // An open task without activity for this long is called interrupted.
 const idle = 30 * time.Minute
 
+// agents are recognised by variables that they set for the commands they run.
+var agents = []struct {
+	name    string
+	session string   // The variable with the session's ID, if there is one.
+	marks   []string // Other variables that only this agent sets.
+}{
+	{"codex", "CODEX_THREAD_ID", []string{"CODEX_SANDBOX"}},
+	{"claude-code", "CLAUDE_CODE_SESSION_ID", []string{"CLAUDECODE"}},
+	{"antigravity", "ANTIGRAVITY_CONVERSATION_ID", []string{"ANTIGRAVITY_AGENT", "ANTIGRAVITY_TRAJECTORY_ID"}},
+	{"opencode", "OPENCODE_SESSION_ID", []string{"OPENCODE"}},
+	{"cursor", "CURSOR_CONVERSATION_ID", []string{"CURSOR_AGENT"}},
+	{"copilot", "COPILOT_AGENT_SESSION_ID", []string{"COPILOT_CLI"}},
+	{"gemini-cli", "", []string{"GEMINI_CLI"}},
+	{"grok", "GROK_SESSION_ID", []string{"GROK_AGENT"}},
+	{"kiro", "KIRO_SESSION_ID", nil},
+	{"kilocode", "KILO_RUN_ID", []string{"KILO"}},
+	{"pi", "", []string{"PI_CODING_AGENT"}},
+}
+
+// detect names the agent that runs this command, or returns "".
+// shortcut: an agent started by another agent inherits its variables, and the first one listed wins. Use --agent there.
+func detect() (name, session string) {
+	for _, a := range agents {
+		if slices.ContainsFunc(append(a.marks, a.session), func(v string) bool { return v != "" && os.Getenv(v) != "" }) {
+			return a.name, os.Getenv(a.session)
+		}
+	}
+	return canonical(os.Getenv("AI_AGENT")), "" // Other agents give their name here.
+}
+
+// canonical gives an agent one name, however it is written: "Claude Code" and claude are claude-code.
+func canonical(name string) string {
+	name = strings.ReplaceAll(strings.ToLower(clip(name, 40)), " ", "-")
+	for _, a := range agents {
+		if brand, _, _ := strings.Cut(a.name, "-"); name == brand {
+			return a.name
+		}
+	}
+	return name
+}
+
 // identity finds out who is running the command, and in which session.
-// shortcut: an agent started by another agent inherits its variables, and Codex wins. Use --agent there.
 func (r repo) identity(agent string) (name, session string) {
-	codex, claude := os.Getenv("CODEX_THREAD_ID"), os.Getenv("CLAUDE_CODE_SESSION_ID")
-	switch {
-	case strings.HasPrefix(strings.ToLower(agent), "codex"):
-		return agent, codex
-	case strings.HasPrefix(strings.ToLower(agent), "claude"):
-		return agent, claude
-	case agent != "":
+	if agent != "" {
+		agent = canonical(agent)
+		for _, a := range agents {
+			if brand, _, _ := strings.Cut(a.name, "-"); strings.HasPrefix(agent, brand) {
+				return agent, os.Getenv(a.session)
+			}
+		}
 		return agent, ""
-	case codex != "" || os.Getenv("CODEX_SANDBOX") != "":
-		return "codex", codex
-	case claude != "" || os.Getenv("CLAUDECODE") != "":
-		return "claude-code", claude
+	}
+	if name, session := detect(); name != "" {
+		return name, session
+	}
+	if !person() {
+		// Probably an agent that Trace does not know. It must not be recorded as the person.
+		fail("Trace cannot tell who you are. Add --agent NAME, with the same name every time")
 	}
 	if name, err := r.run(false, "", "config", "--get", "user.name"); err == nil && name != "" {
 		return name, ""
@@ -35,17 +78,25 @@ func (r repo) identity(agent string) (name, session string) {
 	return "someone", ""
 }
 
+// person reports whether someone typed the command in a terminal. Agents mostly run commands without one.
+var person = func() bool {
+	return slices.ContainsFunc([]*os.File{os.Stdin, os.Stdout, os.Stderr}, func(f *os.File) bool {
+		_, _, ok := terminalSize(f)
+		return ok
+	})
+}
+
 func (r repo) start(o options, out view) {
 	for i, f := range o.args {
 		o.args[i] = r.rel(f)
 	}
+	agent, session := r.identity(o.agent) // First, because it can refuse.
 	r.sweep(r.history())
 	history := r.history()
-	e := Entry{Kind: "start", Task: newID(), Prompt: o.messages[0], Pending: o.pending, Planned: o.args}
+	e := Entry{Kind: "start", Task: newID(), Agent: agent, Session: session, Prompt: o.messages[0], Pending: o.pending, Planned: o.args}
 	if len(o.messages) == 2 {
 		e.Plan = o.messages[1]
 	}
-	e.Agent, e.Session = r.identity(o.agent)
 	r.commit(e)
 	if out.pretty {
 		out.row("● Task "+e.Task, yellow, 15, "started", dim)
@@ -152,7 +203,7 @@ func (r repo) mine(all []*Task, o options) *Task {
 	var found []*Task
 	var ids []string
 	for _, t := range all {
-		if t.open && t.agent == agent && t.session == session {
+		if t.open && canonical(t.agent) == canonical(agent) && t.session == session {
 			found = append(found, t)
 			ids = append(ids, t.ID+" ("+clip(t.prompt, 50)+")")
 		}
@@ -216,6 +267,9 @@ func (r repo) record(o options, out view) {
 		fail("nothing to record, all changes are recorded already")
 	}
 	if len(paths) > 0 {
+		if len(r.staged()) > 0 {
+			r.own("reset", "-q") // A command that was interrupted left these. They are not part of this record.
+		}
 		var specs strings.Builder
 		for _, p := range paths {
 			specs.WriteString(":(top,literal)" + p + "\x00")
@@ -243,7 +297,7 @@ func (r repo) record(o options, out view) {
 	if t == nil {
 		// A commit without a task is a small task of its own.
 		e.Task = newID()
-		r.commit(Entry{Kind: "start", Task: e.Task, Agent: e.Agent, Session: e.Session, Prompt: file.What})
+		r.begin(Entry{Kind: "start", Task: e.Task, Agent: e.Agent, Session: e.Session, Prompt: file.What})
 	}
 	if o.done || t == nil {
 		e.Kind = "done"
@@ -511,8 +565,21 @@ func (t Task) children(every bool) (out []Child) {
 }
 
 func (r repo) blame(path string, out view) {
-	history := r.history()
+	path, number := target(path)
 	rel, n, commit := r.rel(path), 0, ""
+	// People see every line. Agents get a short history of the file, unless they ask for a line.
+	if out.pretty || number > 0 {
+		if all, ok := r.lines(rel); ok && number > 0 {
+			r.explain(rel, all, number, out)
+			return
+		} else if ok {
+			out.annotate(rel, all)
+			return
+		} else if number > 0 {
+			fail("no recorded lines in %s", rel)
+		}
+	}
+	history := r.history()
 	all := tasks(history)
 	field := func(name, value string) {
 		switch {
@@ -621,9 +688,7 @@ func (r repo) log(o options, out view) {
 	if len(entries) == 0 {
 		fmt.Fprintln(out, "No recorded changes.")
 	}
-	patch := func(e Entry) string {
-		return r.own(append([]string{"show", "--format=", out.colors(), "--no-ext-diff", "--no-renames", e.commit, "--"}, specs...)...)
-	}
+	patch := func(e Entry) string { return r.patch(e, out.colors(), specs...) }
 	if !out.pretty {
 		for _, e := range entries {
 			out.record(e, 10)

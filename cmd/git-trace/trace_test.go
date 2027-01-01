@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -35,9 +36,17 @@ func newFixture(t *testing.T) fixture {
 // as sets who runs the next commands. No agent means a person.
 func (f fixture) as(agent, session string) {
 	f.Helper()
-	for _, name := range []string{"CLAUDE_CODE_SESSION_ID", "CLAUDECODE", "CODEX_THREAD_ID", "CODEX_SANDBOX"} {
-		f.Setenv(name, "")
+	f.Setenv("AI_AGENT", "")
+	for _, a := range agents {
+		for _, name := range append(a.marks, a.session) {
+			if name != "" {
+				f.Setenv(name, "")
+			}
+		}
 	}
+	before := person
+	person = func() bool { return true }
+	f.Cleanup(func() { person = before })
 	switch agent {
 	case "claude-code":
 		f.Setenv("CLAUDE_CODE_SESSION_ID", session)
@@ -188,6 +197,66 @@ func TestPerson(t *testing.T) {
 	f.write("new.txt", "y\n")
 	f.has(f.trace("commit", "--agent", "cursor", "--done", "-m", "Y"), "new.txt")
 	f.has(f.trace("log", "-n", "1"), "cursor")
+}
+
+// An agent must never be recorded under the person's name.
+func TestAgentIsNotThePerson(t *testing.T) {
+	f := newFixture(t)
+	person = func() bool { return false }
+	f.write("old.txt", "nobody\n")
+	f.fails("Add --agent NAME", "commit", "-m", "Change")
+	f.trace("commit", "--agent", "brand-new", "-m", "Change")
+	f.write("old.txt", "before a refused start\n")
+	entries := len(open().history())
+	f.fails("Add --agent NAME", "start", "-m", "Refused")
+	if len(open().history()) != entries {
+		t.Fatal("a refused start changed the history")
+	}
+	f.trace("commit", "--agent", "brand-new", "-m", "Change")
+	f.has(f.trace("blame", "old.txt:1"), "by: brand-new · ")
+	f.as("claude-code", "1")
+	f.trace("start", "--agent", "Claude Code", "-m", "Same agent, written differently")
+	f.write("old.txt", "named\n")
+	f.trace("commit", "--agent", "claude", "--done", "-m", "Named")
+	f.has(f.trace("blame", "old.txt:1"), "by: claude-code · ", "request: Same agent")
+	f.as("", "")
+	f.Setenv("AI_AGENT", "My Agent")
+	f.start("named by a variable")
+	f.has(f.trace("done", "--agent", "My Agent"), "done")
+	// Until v0.1.6, a name was stored as it was written.
+	id := newID()
+	open().commit(Entry{Kind: "start", Task: id, Agent: "gemini", Prompt: "older"})
+	f.has(f.trace("done", "--agent", "gemini"), id)
+	for _, c := range [][2]string{
+		{"ANTIGRAVITY_CONVERSATION_ID", "antigravity"}, {"ANTIGRAVITY_AGENT", "antigravity"}, {"OPENCODE", "opencode"}, {"CURSOR_AGENT", "cursor"},
+		{"GEMINI_CLI", "gemini-cli"}, {"COPILOT_CLI", "copilot"}, {"CODEX_SANDBOX", "codex"}, {"CLAUDECODE", "claude-code"}, {"AI_AGENT", "1"},
+	} {
+		f.as("", "")
+		person = func() bool { return false }
+		f.Setenv(c[0], "1")
+		f.write("old.txt", c[0]+"\n")
+		f.trace("commit", "-m", "Change", "-m", "Asked")
+		f.has(f.trace("blame", "old.txt:1"), "by: "+c[1]+" · ")
+	}
+}
+
+// What an interrupted command had staged must not end up in the next record.
+func TestInterruptedRecord(t *testing.T) {
+	f := newFixture(t)
+	f.as("codex", "1")
+	f.write("a.txt", "1\n")
+	f.write("b.txt", "1\n")
+	f.trace("commit", "-m", "First", "a.txt")
+	f.write("a.txt", "2\n")
+	open().own("add", "a.txt")
+	out := f.trace("commit", "-m", "Mine", "b.txt")
+	f.has(out, "b.txt (+1 -0)", "not recorded: a.txt")
+	f.lacks(out, "a.txt (")
+	f.has(f.trace("status"), "a.txt")
+	if err := os.Symlink("b.txt", "link.txt"); err == nil {
+		f.trace("commit", "-m", "Link", "link.txt")
+		f.fails("no recorded lines", "blame", "link.txt:1")
+	}
 }
 
 // Someone tries it in a repo they have just created.
@@ -511,7 +580,7 @@ func TestDoneMeansNothingLeft(t *testing.T) {
 	f.has(pretty("commit", "-m", "A", "-m", "Asked"), "● Task "+id+"  in progress · change recorded")
 	f.write("a.txt", "y\n")
 	f.has(pretty("commit", "--done", "-m", "B", "-m", "Asked", "--pending", "tests"), "○ Task "+id+"  work left · change recorded", "Pending    tests")
-	for _, args := range [][]string{{"status"}, {"show", id}, {"blame", "a.txt"}, {"done", "--task", id, "--pending", "tests"}} {
+	for _, args := range [][]string{{"status"}, {"show", id}, {"blame", "a.txt:1"}, {"done", "--task", id, "--pending", "tests"}} {
 		out := pretty(args...)
 		f.has(out, "work left", "tests")
 		f.lacks(out, "done", "Done", "✓", "inished task ")
@@ -576,6 +645,73 @@ func TestChangesGroupedByTask(t *testing.T) {
 }
 
 // A change that nobody explained has no task, so there is no ID to suggest.
+func TestLineBlame(t *testing.T) {
+	f := newFixture(t)
+	f.write("old.txt", "one\ntwo\nthree\nfour\nfive\n")
+	f.commit("base", "old.txt")
+	f.as("codex", "1")
+	// Without an open task, each record opens its own.
+	f.write("old.txt", "ONE\ntwo\nthree\nfour\nfive\n")
+	f.trace("commit", "-m", "First line", "-m", "Reason one", "old.txt")
+	f.write("old.txt", "ONE\ntwo\n\tTHREE\nfour\nfive\n")
+	f.trace("commit", "-m", "Third line", "-m", "Reason three", "old.txt")
+	f.commit("both", "old.txt")
+	f.has(f.trace("show", "HEAD"), "First line. Why: Reason one", "Third line. Why: Reason three")
+	// A record keeps its own diff, and its start entry has none.
+	f.has(f.trace("log", "-p"), "+ONE", "+\tTHREE")
+
+	f.has(f.trace("blame", "old.txt:1"), "line 1: ONE", "by: codex", "what: First line", "why: Reason one", "request: First line")
+	f.has(f.trace("blame", "old.txt:2"), "from before Trace")
+	f.has(f.trace("blame", "old.txt:3"), "what: Third line", "why: Reason three")
+	f.fails("old.txt has 5 lines", "blame", "old.txt:6")
+	// Line numbers are those of the file itself, also when git shows a converted text.
+	f.write(".gitattributes", "old.txt diff=short\n")
+	home := t.TempDir()
+	if err := os.WriteFile(filepath.Join(home, "config"), []byte("[diff \"short\"]\n\ttextconv = head -n 1\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	f.git("config", "--file", filepath.Join(f.dir, ".trace", "git", "config"), "include.path", filepath.ToSlash(filepath.Join(home, "config")))
+	f.has(f.trace("blame", "old.txt:3"), "what: Third line")
+	f.lacks(f.trace("blame", "old.txt"), "line 1") // Agents keep the short history of the file.
+
+	f.write("old.txt", "ONE\ntwo\n\tTHREE\nFOUR\nfive\n")
+	f.has(f.trace("blame", "old.txt:4"), "changed now, not recorded yet")
+	f.start("something else") // Keeps the change apart, without a reason.
+	f.has(f.trace("blame", "old.txt:4"), "not recorded, author unknown")
+	f.trace("commit", "--done", "-m", "Fourth line", "-m", "Explained later", "old.txt")
+	f.has(f.trace("blame", "old.txt:4"), "what: Fourth line", "why: Explained later")
+
+	f.remove("old.txt")
+	f.write("new.txt", "ONE\ntwo\n\tTHREE\nFOUR\nfive\n")
+	f.trace("commit", "-m", "Rename", "-m", "Better name", "old.txt", "new.txt")
+	f.has(f.trace("blame", "new.txt:1"), "what: First line")
+	f.has(f.trace("blame", "new.txt:2"), "from before Trace")
+	f.has(f.trace("blame", "old.txt"), "what: Rename") // A deleted file has no lines, but a history.
+
+	var text bytes.Buffer
+	run([]string{"blame", "new.txt"}, view{Writer: &text, pretty: true, width: 60})
+	f.has(text.String(), "Line 1  codex", "Why        Reason one", "  1  ONE", "  3      THREE", "Add :12 to the file name")
+	if runtime.GOOS == "windows" {
+		return // File names cannot contain a colon there.
+	}
+	// A file whose name ends like a line number is still a file.
+	f.write("notes:7", "x\n")
+	f.trace("commit", "-m", "Notes", "-m", "Needed", "notes:7")
+	f.has(f.trace("blame", "notes:7"), "file: notes:7")
+	f.remove("notes:7")
+	f.trace("commit", "-m", "Removed notes", "notes:7")
+	f.has(f.trace("blame", "notes:7"), "what: Removed notes")
+
+	// Git puts quotes around such a name.
+	quoted := `with"quote.txt`
+	f.write(quoted, "x\n")
+	f.start("sweeps the change up first")
+	f.trace("commit", "--done", "-m", "Quoted", "-m", "Explained later", quoted)
+	f.has(f.trace("blame", quoted+":1"), "what: Quoted")
+	f.commit("quoted", quoted)
+	f.has(f.trace("show", "HEAD"), "Explained later")
+}
+
 func TestNoTaskToSuggest(t *testing.T) {
 	f := newFixture(t)
 	f.trace("start", "-m", "first")
@@ -630,6 +766,9 @@ func TestInstall(t *testing.T) {
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
 	t.Setenv("PATH", t.TempDir())
+	if err := os.MkdirAll(filepath.Join(home, ".gemini", "config"), 0755); err != nil {
+		t.Fatal(err)
+	}
 	f := fixture{t, home}
 	f.has(f.trace("install"), "Skill installed in ~", "Git cannot find git-trace yet. Add ")
 	f.trace("install")
