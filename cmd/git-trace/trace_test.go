@@ -198,6 +198,7 @@ func TestNoCommitYet(t *testing.T) {
 	f.as("", "")
 	f.git("init", "-q")
 	f.git("config", "user.name", "Dana")
+	f.git("config", "user.email", "dana@example.com")
 	f.trace("start", "-m", "Nothing changed yet")
 	f.has(f.trace("show"), "No git commits and no recorded changes yet")
 	f.trace("done")
@@ -440,6 +441,20 @@ func TestTerminal(t *testing.T) {
 	text.Reset()
 	run([]string{"start", "-m", "Another"}, view{Writer: &text, pretty: true, width: 80})
 	f.has(text.String(), "\n    Request  Another", "instead:\n  git trace resume "+id)
+}
+
+// A change that nobody explained has no task, so there is no ID to suggest.
+func TestNoTaskToSuggest(t *testing.T) {
+	f := newFixture(t)
+	f.trace("start", "-m", "first")
+	f.trace("done")
+	f.write("stray.txt", "x\n")
+	f.trace("start", "-m", "second")
+	f.trace("done")
+	var text bytes.Buffer
+	run([]string{"status"}, view{Writer: &text, pretty: true, width: 80})
+	f.has(text.String(), "Unknown author: stray.txt")
+	f.lacks(text.String(), "git trace show")
 }
 
 func TestInstall(t *testing.T) {

@@ -398,12 +398,18 @@ func (r repo) status(everything bool, out view) {
 	}
 	if len(open)+len(unknown)+len(later)+len(finished) == 0 {
 		fmt.Fprintln(out, "No recorded work yet.")
-	} else if listed := slices.Concat(open, later, finished); out.pretty && len(listed) > 0 {
+	} else if out.pretty {
+		listed := slices.Concat(open, later, finished)
+		// Changes that nobody explained are listed too, but without an ID.
+		i := slices.IndexFunc(listed, func(t *Task) bool { return t.ID != "" })
+		if i < 0 {
+			return
+		}
 		fmt.Fprintln(out)
 		if len(open)+len(later) > 0 {
-			out.row("git trace resume "+listed[0].ID, dim, 25, "continue this task", dim)
+			out.row("git trace resume "+listed[i].ID, dim, 25, "continue this task", dim)
 		}
-		out.row("git trace show "+listed[0].ID, dim, 25, "see its files and reasons", dim)
+		out.row("git trace show "+listed[i].ID, dim, 25, "see its files and reasons", dim)
 	}
 }
 
