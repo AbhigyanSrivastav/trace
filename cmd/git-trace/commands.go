@@ -287,7 +287,7 @@ func (r repo) done(o options, out view) {
 func (r repo) unexplained(id string, out view) {
 	var files []string
 	for _, c := range find(tasks(r.history()), id).children() {
-		if c.state != "done" {
+		if strings.HasSuffix(c.state, "not recorded") {
 			files = append(files, c.Path)
 		}
 	}
@@ -340,6 +340,8 @@ func (r repo) status(everything bool, out view) {
 			open = append(open, t)
 		case t.pending != "":
 			later = append(later, t)
+		case t.ID == "" && !slices.ContainsFunc(t.entries[0].Files, func(f File) bool { return f.later == "" }):
+			// Whoever recorded these files afterwards has explained them.
 		case len(t.entries) > 0: // A task that ended without changing anything is only noise.
 			finished = append(finished, t)
 		}
@@ -445,6 +447,10 @@ func (t Task) children() (out []Child) {
 				c.state = "in progress, not recorded"
 				if t.state() != "open" {
 					c.state = "interrupted, not recorded"
+				}
+				// While the task is open, its file may still be half written.
+				if !t.open && f.later != "" {
+					c.state = "recorded later by task " + f.later
 				}
 				if i >= 0 {
 					// Keep what is known about the part that was recorded.

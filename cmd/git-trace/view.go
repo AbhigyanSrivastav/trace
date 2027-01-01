@@ -201,7 +201,7 @@ func grouped(children []Child) (out []group) {
 
 func mark(state string) (symbol, code string) {
 	switch {
-	case state == "done":
+	case state == "done", strings.HasPrefix(state, "recorded later"):
 		return "✓", green
 	case state == "not started":
 		return "○", dim
