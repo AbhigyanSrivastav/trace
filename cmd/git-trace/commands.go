@@ -48,12 +48,25 @@ func (r repo) start(o options, out view) {
 	e.Agent, e.Session = r.identity(o.agent)
 	r.commit(e)
 	if out.pretty {
-		out.row("● "+e.Task, yellow, 11, "Started: "+e.Prompt, "")
+		out.row("● Task "+e.Task, yellow, 15, "started", dim)
+		out.field(4, "Request", e.Prompt, bold)
+		out.field(4, "Plan", e.Plan, "")
 	} else {
 		fmt.Fprintf(out, "task %s\n", e.Task)
 	}
+	first := true
 	for _, t := range slices.Backward(tasks(history)) {
-		if t.unfinished() {
+		if !t.unfinished() {
+			continue
+		}
+		if out.pretty {
+			if first {
+				fmt.Fprintln(out)
+				out.hint("Other unfinished tasks. To continue one of them instead:")
+			}
+			first = false
+			out.row("  git trace resume "+t.ID, "", 27, clip(t.prompt, 100), dim)
+		} else {
 			out.note("unfinished", fmt.Sprintf("%s, %s, %s. To continue it instead: git trace resume %s", t.ID, t.agent, clip(t.prompt, 100), t.ID))
 		}
 	}
@@ -233,8 +246,12 @@ func (r repo) record(o options, out view) {
 	}
 	r.commit(e)
 	if out.pretty {
-		out.row("✓ "+e.Task, green, 11, file.What, bold)
-		out.files(11, e.Files, 10)
+		out.row("✓ Task "+e.Task, green, 15, "recorded", dim)
+		out.field(4, "What", file.What, bold)
+		out.field(4, "Why", file.Why, "")
+		if len(e.Files) > 0 {
+			out.files(4, e.Files, 10)
+		}
 	} else {
 		fmt.Fprintf(out, "[task %s] %s\n %s\n", e.Task, clip(file.What, 72), names(e.Files, 10))
 	}
@@ -255,7 +272,8 @@ func (r repo) done(o options, out view) {
 	}
 	r.commit(Entry{Kind: "done", Task: t.ID, Agent: t.agent, Session: t.session, Pending: o.pending})
 	if out.pretty {
-		out.row("✓ "+t.ID, green, 11, "Closed: "+t.prompt, "")
+		out.row("✓ Task "+t.ID, green, 15, "closed", dim)
+		out.field(4, "Request", t.prompt, "")
 	} else {
 		fmt.Fprintf(out, "[task %s] done\n", t.ID)
 	}
@@ -337,7 +355,7 @@ func (r repo) status(everything bool, out view) {
 		}
 	}
 	if len(open) > 0 {
-		section("Unfinished")
+		section("Unfinished tasks")
 	}
 	for i, t := range open {
 		if out.pretty && i > 0 {
@@ -346,7 +364,7 @@ func (r repo) status(everything bool, out view) {
 		out.task(t, 8)
 	}
 	if len(unknown) > 0 {
-		if section("Changed, but not recorded"); out.pretty {
+		if section("Changed, but nobody recorded why"); out.pretty {
 			var files []File
 			for _, path := range unknown {
 				files = append(files, File{Path: path})
@@ -357,7 +375,7 @@ func (r repo) status(everything bool, out view) {
 		}
 	}
 	if len(later) > 0 {
-		section("Left for later")
+		section("Finished, with work left for later")
 	}
 	for i, t := range later {
 		if out.pretty && i > 0 {
@@ -366,7 +384,10 @@ func (r repo) status(everything bool, out view) {
 		out.head(t, false, 300)
 	}
 	if len(finished) > 0 {
-		section("Finished")
+		section("Finished tasks")
+		if out.pretty {
+			out.hint("  Task     When         Request")
+		}
 	}
 	for i, t := range finished {
 		if i == 5 && !everything {
@@ -378,11 +399,17 @@ func (r repo) status(everything bool, out view) {
 	if len(open)+len(unknown)+len(later)+len(finished) == 0 {
 		fmt.Fprintln(out, "No recorded work yet.")
 	} else if out.pretty {
+		listed := slices.Concat(open, later, finished)
+		// Changes that nobody explained are listed too, but without an ID.
+		i := slices.IndexFunc(listed, func(t *Task) bool { return t.ID != "" })
+		if i < 0 {
+			return
+		}
 		fmt.Fprintln(out)
 		if len(open)+len(later) > 0 {
-			out.row("git trace resume TASK", dim, 23, "continue a task", dim)
+			out.row("git trace resume "+listed[i].ID, dim, 25, "continue this task", dim)
 		}
-		out.row("git trace show TASK", dim, 23, "see its files and reasons", dim)
+		out.row("git trace show "+listed[i].ID, dim, 25, "see its files and reasons", dim)
 	}
 }
 
@@ -447,11 +474,10 @@ func (r repo) blame(path string, out view) {
 	all := tasks(history)
 	field := func(name, value string) {
 		switch {
-		case value == "":
-		case !out.pretty:
+		case out.pretty:
+			out.field(2, strings.ToUpper(name[:1])+name[1:], value, map[string]string{"what": bold}[name])
+		case value != "":
 			fmt.Fprintf(out, "%s: %s\n", name, value)
-		default:
-			out.row("  "+strings.ToUpper(name[:1])+name[1:], dim, 12, value, map[string]string{"what": bold}[name])
 		}
 	}
 	if out.pretty {
@@ -472,7 +498,7 @@ func (r repo) blame(path string, out view) {
 			fmt.Fprintln(out)
 		}
 		if out.pretty {
-			fmt.Fprintln(out, out.paint(yellow, e.commit[:8])+"  "+out.paint(dim, clean(who(e))+" · "+age(e.time)))
+			out.row("Record "+e.commit[:8], yellow, 17, who(e)+" · "+age(e.time), dim)
 		} else {
 			field("file", rel)
 			field("agent", who(e))
@@ -560,19 +586,15 @@ func (v view) record(e Entry, n int) {
 		children = append(children, Child{File: f})
 	}
 	if v.pretty {
-		lead := clean(who(e)) + " · " + age(e.time)
+		lead := who(e) + " · " + age(e.time)
 		if e.Task != "" {
 			lead += " · task " + e.Task
 		}
-		fmt.Fprintln(v, v.paint(yellow, e.commit[:8])+"  "+v.paint(dim, lead))
+		v.row("Record "+e.commit[:8], yellow, 17, lead, dim)
 		for _, g := range grouped(children) {
-			if f := g.files[0]; f.What != "" {
-				v.row("", "", 2, f.What, bold)
-				if f.Why != "" {
-					v.row("", "", 2, f.Why, "")
-				}
-			}
-			v.files(4, g.files, n)
+			v.field(2, "What", g.files[0].What, bold)
+			v.field(2, "Why", g.files[0].Why, "")
+			v.files(2, g.files, n)
 		}
 		return
 	}

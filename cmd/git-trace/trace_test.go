@@ -198,10 +198,21 @@ func TestNoCommitYet(t *testing.T) {
 	f.as("", "")
 	f.git("init", "-q")
 	f.git("config", "user.name", "Dana")
+	f.git("config", "user.email", "dana@example.com")
+	f.trace("start", "-m", "Nothing changed yet")
+	f.has(f.trace("show"), "No git commits and no recorded changes yet")
+	f.trace("done")
 	f.write("a.txt", "a\n")
 	f.write("b.txt", "b\n")
 	f.has(f.trace("commit", "-m", "First file", "a.txt"), "a.txt (+1 -0)", "changed but not recorded: b.txt")
 	f.has(f.trace("status"), "First file", "author unknown: b.txt")
+	f.has(f.trace("show"), "latest recorded task", "First file", "a.txt (+1 -0)")
+	f.has(f.trace("show", "HEAD"), "First file")
+	f.has(f.trace("log"), "First file")
+	f.has(f.trace("blame", "a.txt"), "status: uncommitted")
+	f.has(f.trace("diff"), "new file: b.txt")
+	f.commit("one", "a.txt")
+	f.lacks(f.trace("show"), "No git commits")
 }
 
 func TestErrorsAndHelp(t *testing.T) {
@@ -418,7 +429,56 @@ func TestTerminal(t *testing.T) {
 	f.has(f.trace("log"), "and 2 more")
 	var text bytes.Buffer
 	run([]string{"status"}, view{Writer: &text, pretty: true, color: true, width: 80})
-	f.has(text.String(), "\x1b[32m  ✓\x1b[0m", "Not started", "In progress, not recorded", "and 4 more")
+	f.has(text.String(), "\x1b[32m✓\x1b[0m \x1b[2mWhat\x1b[0m     One reason", "Not started", "In progress, not recorded", "and 4 more")
+	text.Reset()
+	run([]string{"log"}, view{Writer: &text, pretty: true, width: 100})
+	f.has(text.String(), "\n  What     One reason\n  Why      a long request", "\n  Files    some/")
+	text.Reset()
+	run([]string{"status"}, view{Writer: &text, pretty: true, width: 80})
+	f.has(text.String(), "\n    Request  a long", "\n    Plan     a long", "\n    Pending  a long")
+	// The commands it suggests can be pasted.
+	f.has(text.String(), "git trace resume "+id, "git trace show "+id)
+	text.Reset()
+	run([]string{"start", "-m", "Another"}, view{Writer: &text, pretty: true, width: 80})
+	f.has(text.String(), "\n    Request  Another", "instead:\n  git trace resume "+id)
+}
+
+// A change that nobody explained has no task, so there is no ID to suggest.
+func TestNoTaskToSuggest(t *testing.T) {
+	f := newFixture(t)
+	f.trace("start", "-m", "first")
+	f.trace("done")
+	f.write("stray.txt", "x\n")
+	f.trace("start", "-m", "second")
+	f.trace("done")
+	var text bytes.Buffer
+	run([]string{"status"}, view{Writer: &text, pretty: true, width: 80})
+	f.has(text.String(), "Unknown author: stray.txt")
+	f.lacks(text.String(), "git trace show")
+}
+
+func TestNarrowTerminal(t *testing.T) {
+	f := newFixture(t)
+	f.write("src/authentication.ts", strings.Repeat("old\n", 120))
+	f.trace("commit", "-m", "First")
+	f.write("src/authentication.ts", strings.Repeat("new\n", 345))
+	f.trace("commit", "-m", "Second")
+	for width := 30; width <= 50; width++ {
+		for _, command := range []string{"show", "log"} {
+			args := []string{command}
+			if command == "show" {
+				args = append(args, strings.Fields(f.trace("status"))[2])
+			}
+			var text bytes.Buffer
+			run(args, view{Writer: &text, pretty: true, width: width})
+			f.has(text.String(), "+345", "-120")
+			for _, line := range strings.Split(text.String(), "\n") {
+				if strings.Contains(line, "+345") && len([]rune(line)) > width {
+					t.Fatalf("%s: %d characters in %d columns: %q", command, len([]rune(line)), width, line)
+				}
+			}
+		}
+	}
 }
 
 func TestInstall(t *testing.T) {
