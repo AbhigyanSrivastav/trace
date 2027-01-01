@@ -8,7 +8,7 @@ When you move between Claude Code, Codex and your own editing, each one starts w
 
 ## Onboard your agent
 
-[![Onboard your agent](https://img.shields.io/badge/Onboard_your_agent-0f766e?style=for-the-badge)](https://keeptrace.dev/docs#onboard-your-agent)
+[![Onboard your agent](https://img.shields.io/badge/Onboard_your_agent-7dd3fc?style=for-the-badge)](https://keeptrace.dev/docs#onboard-your-agent)
 
 The button opens the prompt with a copy button. Or copy it here. Paste it into Claude Code, Codex or another coding agent, and it sets Trace up for you:
 
