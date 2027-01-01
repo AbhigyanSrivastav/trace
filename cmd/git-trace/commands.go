@@ -120,7 +120,11 @@ func (r repo) resume(o options, out view) {
 		out.note("note", fmt.Sprintf("%s was active on this %s.", t.agent, age(t.active)))
 	}
 	if !t.open {
-		out.note("note", fmt.Sprintf("%s finished this %s. Nothing in it is left to do, except what is listed as pending.", t.agent, age(t.active)))
+		left := "finished this %s. Nothing is left to do."
+		if t.pending != "" {
+			left = "stopped here %s. What is left to do is listed as pending."
+		}
+		out.note("note", t.agent+" "+fmt.Sprintf(left, age(t.active)))
 	}
 	r.sweep(r.history())
 	out.task(find(tasks(r.history()), t.ID), 30)
@@ -246,9 +250,12 @@ func (r repo) record(o options, out view) {
 	}
 	r.commit(e)
 	if out.pretty {
-		out.row("✓ Task "+e.Task, green, 15, "recorded", dim)
+		now := find(tasks(r.history()), e.Task)
+		symbol, code := mark(now.state())
+		out.row(symbol+" Task "+e.Task, code, 15, now.state()+" · change recorded", dim)
 		out.field(4, "What", file.What, bold)
 		out.field(4, "Why", file.Why, "")
+		out.field(4, "Pending", now.pending, "")
 		if len(e.Files) > 0 {
 			out.files(4, e.Files, 10)
 		}
@@ -271,11 +278,14 @@ func (r repo) done(o options, out view) {
 		fail("you have no open task. Add --task ID to close someone else's")
 	}
 	r.commit(Entry{Kind: "done", Task: t.ID, Agent: t.agent, Session: t.session, Pending: o.pending})
+	t = find(tasks(r.history()), t.ID)
 	if out.pretty {
-		out.row("✓ Task "+t.ID, green, 15, "closed", dim)
+		symbol, code := mark(t.state())
+		out.row(symbol+" Task "+t.ID, code, 15, t.state(), dim)
 		out.field(4, "Request", t.prompt, "")
+		out.field(4, "Pending", t.pending, "")
 	} else {
-		fmt.Fprintf(out, "[task %s] done\n", t.ID)
+		fmt.Fprintf(out, "[task %s] %s\n", t.ID, t.state())
 	}
 	if rest := r.changed(); len(rest) > 0 {
 		out.note("changed but not recorded", list(rest, 10))
@@ -328,12 +338,12 @@ func (r repo) changed(specs ...string) (files []string) {
 	return files
 }
 
-// status prints what needs attention first: open tasks, changes nobody recorded, follow-ups. Finished work is short.
+// status prints what needs attention first: changes nobody recorded, then unfinished tasks. Finished work is short.
 func (r repo) status(everything bool, out view) {
 	all := tasks(r.history())
 	unknown := r.attach(all)
 	slices.Reverse(all)
-	var open, later, finished []*Task
+	var open, later, finished, unowned []*Task
 	for _, t := range all {
 		switch {
 		case t.open && t.ID != "":
@@ -342,6 +352,8 @@ func (r repo) status(everything bool, out view) {
 			later = append(later, t)
 		case t.ID == "" && !slices.ContainsFunc(t.entries[0].Files, func(f File) bool { return f.later == "" }):
 			// Whoever recorded these files afterwards has explained them.
+		case t.ID == "":
+			unowned = append(unowned, t)
 		case len(t.entries) > 0: // A task that ended without changing anything is only noise.
 			finished = append(finished, t)
 		}
@@ -350,20 +362,11 @@ func (r repo) status(everything bool, out view) {
 	section := func(title string) {
 		if out.pretty {
 			if sections++; sections > 1 {
-				fmt.Fprintln(out)
+				out.apart()
 			}
 			out.title(title)
 			fmt.Fprintln(out)
 		}
-	}
-	if len(open) > 0 {
-		section("Unfinished tasks")
-	}
-	for i, t := range open {
-		if i > 0 {
-			out.apart()
-		}
-		out.task(t, 8)
 	}
 	if len(unknown) > 0 {
 		if section("Changed, but nobody recorded why"); out.pretty {
@@ -376,17 +379,21 @@ func (r repo) status(everything bool, out view) {
 			fmt.Fprintf(out, "changed but not recorded, author unknown: %s\n", list(unknown, 10))
 		}
 	}
-	if len(later) > 0 {
-		section("Finished, with work left for later")
+	if len(open)+len(later) > 0 {
+		section("Unfinished tasks")
 	}
-	for i, t := range later {
+	for i, t := range slices.Concat(open, later) {
 		if i > 0 {
 			out.apart()
 		}
-		out.head(t, false, 300)
+		if t.open {
+			out.task(t, 8)
+		} else {
+			out.head(t, false, 300)
+		}
 	}
 	if len(finished) > 0 {
-		section("Finished tasks")
+		section("Done")
 		if out.pretty {
 			out.hint("  Task     When         Request")
 		}
@@ -398,47 +405,41 @@ func (r repo) status(everything bool, out view) {
 		}
 		out.short(t)
 	}
-	if len(open)+len(unknown)+len(later)+len(finished) == 0 {
-		fmt.Fprintln(out, "No recorded work yet.")
-	} else if out.pretty {
-		listed := slices.Concat(open, later, finished)
-		// Changes that nobody explained are listed too, but without an ID.
-		i := slices.IndexFunc(listed, func(t *Task) bool { return t.ID != "" })
-		if i < 0 {
-			return
+	if len(unowned) > 0 {
+		section("Older changes without a reason")
+	}
+	for i, t := range unowned {
+		if i == 5 && !everything {
+			out.hint(fmt.Sprintf("%d older: git trace status --all", len(unowned)-i))
+			break
 		}
+		out.short(t)
+	}
+	listed := slices.Concat(open, later, finished)
+	if len(listed)+len(unknown)+len(unowned) == 0 {
+		fmt.Fprintln(out, "No recorded work yet.")
+	} else if out.pretty && len(listed) > 0 {
 		fmt.Fprintln(out)
 		if len(open)+len(later) > 0 {
-			out.row("git trace resume "+listed[i].ID, dim, 25, "continue this task", dim)
+			out.row("git trace resume "+listed[0].ID, dim, 25, "continue this task", dim)
 		}
-		out.row("git trace show "+listed[i].ID, dim, 25, "see its files and reasons", dim)
+		out.row("git trace show "+listed[0].ID, dim, 25, "see its files and reasons", dim)
 	}
 }
 
 func (t Task) unfinished() bool { return t.ID != "" && (t.open || t.pending != "") }
 
+// state says done only when nothing is left. People and agents read the same words.
 func (t Task) state() string {
 	switch {
 	case t.open && time.Since(t.active) < idle:
-		return "open"
+		return "in progress"
 	case t.open:
 		return "interrupted"
 	case t.pending != "":
-		return "done, follow-up pending"
+		return "work left"
 	}
 	return "done"
-}
-
-// label is the state in words for people: a task with a follow-up must not look just as done as one without.
-func (t Task) label() string {
-	switch state := t.state(); state {
-	case "done":
-		return "done · nothing left"
-	case "done, follow-up pending":
-		return "done · follow-up left"
-	default:
-		return state
-	}
 }
 
 // Child is the latest state of one file in a task.
@@ -453,12 +454,12 @@ func (t Task) children() (out []Child) {
 	}
 	for _, e := range t.entries {
 		for _, f := range e.Files {
-			c := Child{f, e.Agent, "done"}
+			c := Child{f, e.Agent, "recorded"}
 			i := index(f.Path)
 			if e.Kind == "unrecorded" {
-				c.state = "in progress, not recorded"
-				if t.state() != "open" {
-					c.state = "interrupted, not recorded"
+				c.state = t.state() + ", not recorded"
+				if !t.open {
+					c.state = "reason not recorded" // Whoever closed the task has seen the file.
 				}
 				// While the task is open, its file may still be half written.
 				if !t.open && f.later != "" {
@@ -561,7 +562,7 @@ func (r repo) blame(path string, out view) {
 			}
 			field("related", list(with, 10))
 			if out.pretty {
-				field("task", t.ID+" · "+t.label()+" · "+clip(t.prompt, 200))
+				field("task", t.ID+" · "+t.state()+" · "+clip(t.prompt, 200))
 			} else {
 				field("task", t.ID+" ["+t.state()+"] "+clip(t.prompt, 200))
 			}

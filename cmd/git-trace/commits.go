@@ -187,7 +187,7 @@ func (r repo) reasons(commit string, out view) {
 		slices.SortStableFunc(entries, func(a, b Entry) int { return a.time.Compare(b.time) })
 		var children []Child
 		for _, e := range entries {
-			c := Child{e.Files[0], e.Agent, "done"}
+			c := Child{e.Files[0], e.Agent, "recorded"}
 			if e.Kind == "unrecorded" {
 				c.state = who(e)
 			}

@@ -32,7 +32,7 @@ Unfinished tasks
 
   Changes
 
-  ✓ What       Added refresh token rotation
+    What       Added refresh token rotation
 
     Why        Prevent reuse of expired sessions
 
@@ -111,7 +111,17 @@ Git has no notion of a task, so Trace adds `start`, `resume` and `done`. Run `gi
 
 ## How it works
 
-A task holds the request, the plan, what is pending, and a state. Under it, each changed file has what changed, why, and its own state: done, in progress, interrupted or not started. The agent opens the task before its first edit and records each piece of work as it finishes, so an interrupted session leaves a usable trail.
+A task holds the request, the plan, what is pending, and a state:
+
+| Sign | State | Meaning |
+|---|---|---|
+| `✓` | done | Nothing is left to do |
+| `●` | in progress | An agent is working on it now |
+| `!` | interrupted | The agent stopped before it finished |
+| `○` | work left, or not started | This still has to be done |
+| `?` | not recorded | Something changed, but nobody recorded why |
+
+Under the task, each changed file has what changed and why. The agent opens the task before its first edit and records each piece of work as it finishes, so an interrupted session leaves a usable trail.
 
 Records are ordinary Git commits in a separate repository inside `.trace`. That folder ignores itself, and Trace never touches your branches, staging area, stash or files. It is not inside `.git` because some agent sandboxes do not allow writing there.
 

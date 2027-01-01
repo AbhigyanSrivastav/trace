@@ -220,18 +220,21 @@ func grouped(children []Child) (out []group) {
 	return out
 }
 
+// mark gives every state one sign. Only a task with nothing left gets the tick.
 func mark(state string) (symbol, code string) {
 	switch {
-	case state == "done", strings.HasPrefix(state, "recorded later"):
+	case state == "done":
 		return "✓", green
-	case state == "not started":
-		return "○", dim
+	case strings.HasPrefix(state, "recorded"):
+		return " ", dim
+	case state == "work left", state == "not started":
+		return "○", cyan
 	case strings.HasPrefix(state, "interrupted"):
 		return "!", red
-	case strings.HasPrefix(state, "done"):
-		return "◆", cyan
+	case strings.HasPrefix(state, "in progress"):
+		return "●", yellow
 	}
-	return "●", yellow
+	return "?", yellow
 }
 
 // group prints the reason once, with its files below it.
@@ -250,8 +253,8 @@ func (v view) group(g group, agent string, n int) {
 		return
 	}
 	symbol, code := mark(g.state)
-	if g.state == "done" {
-		v.cell("  "+v.paint(code, symbol)+" "+v.paint(dim, "What")+strings.Repeat(" ", v.column()-4), 4+v.column(), first.What, "")
+	if g.state == "recorded" {
+		v.detail(4, "What", first.What, "")
 	} else {
 		v.row("  "+symbol, code, 4, strings.ToUpper(g.state[:1])+g.state[1:], code)
 		if first.What != "" {
@@ -303,7 +306,7 @@ func (v view) head(t *Task, plan bool, long int) {
 		return
 	}
 	symbol, code := mark(t.state())
-	v.row(symbol+" Task "+t.ID, code, 15, t.label()+" · "+t.agent+" · "+age(t.active), dim)
+	v.row(symbol+" Task "+t.ID, code, 15, t.state()+" · "+t.agent+" · "+age(t.active), dim)
 	v.field(4, "Request", prompt, bold)
 	if plan {
 		v.field(4, "Plan", intent, "")
@@ -321,12 +324,13 @@ func (v view) short(t *Task) {
 		}
 		return
 	}
-	lead, text := "✓ "+t.ID, t.prompt
+	state, lead, text := "done", " "+t.ID+"  ", t.prompt
 	if t.ID == "" {
-		lead, text = "? ------", "Unknown author: "+names(t.entries[0].Files, 3)
+		state, lead, text = "not recorded", "", names(t.entries[0].Files, 3)
 	}
-	room := v.width - 11 - 13
-	fmt.Fprintf(v, "%s   %s%s\n", v.paint(map[bool]string{true: dim, false: green}[t.ID == ""], lead), v.paint(dim, fmt.Sprintf("%-13s", age(t.active))), clip(text, max(room-1, 10)))
+	symbol, code := mark(state)
+	room := v.width - len(lead) - 15
+	fmt.Fprintf(v, "%s %s%s\n", v.paint(code, symbol+lead), v.paint(dim, fmt.Sprintf("%-13s", age(t.active))), clip(text, max(room-1, 5)))
 }
 
 // note prints a remark about something the reader may want to act on.
