@@ -1,6 +1,6 @@
 {
   "name": "keeptrace",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "description": "Records which agent changed what, for which request, and why, so that any coding agent can pick up where the last one stopped. Built on Git, and everything stays on your machine.",
   "author": {
     "name": "Keeptrace",

@@ -12,7 +12,7 @@ The npm package `keeptrace` contains the same programs and a small script that s
 
 Neither way uses `sudo`, changes your shell or agent settings, or adds hooks or background processes. `git trace uninstall` removes the skill files and the program. For npm, remove the program with `npm uninstall -g keeptrace`.
 
-The skill is a text file with instructions for your agent. Installed without the program, it tells the agent to point you to the install page, and not to install anything itself. Its `allowed-tools` line lets agents that support it run `git trace` commands without asking each time.
+The skill is a text file with instructions for your agent. Installed without the program, it tells the agent to point you to the install page, and to install it only if you ask. Its `allowed-tools` line lets agents that support it run `git trace` commands without asking each time.
 
 ## What is stored
 
