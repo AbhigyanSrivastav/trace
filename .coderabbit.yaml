@@ -3,6 +3,7 @@
 reviews:
   profile: quiet
   high_level_summary: false
+  changed_files_summary: false
   sequence_diagrams: false
   estimate_code_review_effort: false
   related_issues: false
