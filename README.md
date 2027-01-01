@@ -1,6 +1,6 @@
 # Trace
 
-[![CI](https://github.com/AbhigyanSrivastav/trace/actions/workflows/ci.yml/badge.svg)](https://github.com/AbhigyanSrivastav/trace/actions/workflows/ci.yml) [![Release](https://img.shields.io/github/v/release/AbhigyanSrivastav/trace)](https://github.com/AbhigyanSrivastav/trace/releases) [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+[![CI](https://github.com/keeptrace/trace/actions/workflows/ci.yml/badge.svg)](https://github.com/keeptrace/trace/actions/workflows/ci.yml) [![Release](https://img.shields.io/github/v/release/keeptrace/trace)](https://github.com/keeptrace/trace/releases) [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
 **Git tracks what changed. Trace remembers why, so any AI coding agent can pick up where the last one stopped.**
 
@@ -35,13 +35,13 @@ Trace is one small program plus a skill that teaches agents to use it. There is 
 You need Git. On macOS, Linux, or Windows with Git Bash:
 
 ```sh
-curl -fsSL https://github.com/AbhigyanSrivastav/trace/releases/latest/download/install.sh | sh
+curl -fsSL https://github.com/keeptrace/trace/releases/latest/download/install.sh | sh
 ```
 
 With Go:
 
 ```sh
-go install github.com/AbhigyanSrivastav/trace/cmd/git-trace@latest
+go install github.com/keeptrace/trace/cmd/git-trace@latest
 git trace install
 ```
 
@@ -50,8 +50,8 @@ Either way you get the `git trace` command, and the skill in `~/.claude/skills/t
 If you already have the program, you can also get only the skill, as a plugin or for other agents:
 
 ```sh
-claude plugin marketplace add AbhigyanSrivastav/trace && claude plugin install git-trace@trace
-npx skills add AbhigyanSrivastav/trace
+claude plugin marketplace add keeptrace/trace && claude plugin install git-trace@trace
+npx skills add keeptrace/trace
 ```
 
 The installer checks the download against the checksums of the release. [SECURITY.md](SECURITY.md) lists everything it puts on your machine and how to verify where a build came from.

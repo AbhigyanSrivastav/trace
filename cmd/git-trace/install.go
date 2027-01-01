@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/AbhigyanSrivastav/trace"
+	"github.com/keeptrace/trace"
 )
 
 // skillFiles lists where Claude Code, and Codex and others, read a user's skills.

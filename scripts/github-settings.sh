@@ -3,7 +3,7 @@
 # It needs the GitHub CLI, signed in with: gh auth login
 # Running it again is safe: rulesets that exist already are updated.
 set -eu
-repo=${1:-AbhigyanSrivastav/trace}
+repo=${1:-keeptrace/trace}
 api() { gh api --silent -H "X-GitHub-Api-Version: 2022-11-28" "$@"; }
 step() { echo "- $*"; }
 

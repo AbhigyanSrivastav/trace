@@ -29,9 +29,9 @@ The program makes no network connections, collects no usage data, and calls no A
 Release builds are made by GitHub Actions from the tagged source. With the GitHub CLI you can check that a file came from there:
 
 ```sh
-gh attestation verify git-trace_darwin_arm64.tar.gz --repo AbhigyanSrivastav/trace
+gh attestation verify git-trace_darwin_arm64.tar.gz --repo keeptrace/trace
 ```
 
 ## Report a problem
 
-Please report vulnerabilities in private, through **Report a vulnerability** on the [Security tab](https://github.com/AbhigyanSrivastav/trace/security), and not in a public issue. Fixes go into the latest release.
+Please report vulnerabilities in private, through **Report a vulnerability** on the [Security tab](https://github.com/keeptrace/trace/security), and not in a public issue. Fixes go into the latest release.
