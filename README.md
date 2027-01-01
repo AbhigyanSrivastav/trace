@@ -14,6 +14,7 @@ Unfinished tasks
     Request  Users stay logged in after logout
     Plan     Rotate refresh tokens, reject old ones
 
+  Changes
   ✓ What     Added refresh token rotation
     Why      Prevent reuse of expired sessions
     Files    src/auth.test.ts    +41

@@ -447,6 +447,15 @@ func TestTerminal(t *testing.T) {
 	text.Reset()
 	run([]string{"status"}, view{Writer: &text, pretty: true, width: 80})
 	f.has(text.String(), "\n    Request  a long", "\n    Plan     a long", "\n    Pending  a long")
+	text.Reset()
+	run([]string{"show", id}, view{Writer: &text, pretty: true, width: 80})
+	f.has(text.String(), "\n\n  Changes\n  ✓ What     One reason")
+	if strings.Count(text.String(), "Changes\n") != 1 {
+		t.Fatalf("one heading per task:\n%s", text.String())
+	}
+	f.lacks(f.trace("show", id), "Changes")
+	text.Reset()
+	run([]string{"status"}, view{Writer: &text, pretty: true, width: 80})
 	// The commands it suggests can be pasted.
 	f.has(text.String(), "git trace resume "+id, "git trace show "+id)
 	text.Reset()
