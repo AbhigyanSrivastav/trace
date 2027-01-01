@@ -6,8 +6,9 @@ set -eu
 
 repo=https://github.com/keeptrace/trace
 bin=${TRACE_BIN:-$HOME/.local/bin}
-if [ -n "${TRACE_VERSION:-}" ]; then
-	url=$repo/releases/download/$TRACE_VERSION
+version=${TRACE_VERSION:-}
+if [ -n "$version" ]; then
+	url=$repo/releases/download/$version
 else
 	url=$repo/releases/latest/download
 fi

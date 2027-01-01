@@ -331,6 +331,40 @@ func TestLeftoversStayWithoutAReason(t *testing.T) {
 	f.has(f.trace("blame", "half.txt"), "what: Checked", "nothing new since the entry before it")
 }
 
+// Once a later task has recorded a leftover file, a finished task must not call it interrupted any more.
+func TestLeftoversRecordedByALaterTask(t *testing.T) {
+	f := newFixture(t)
+	f.as("claude-code", "first")
+	a, _ := f.start("first task")
+	f.write("half.txt", "half\n")
+	f.write("never.txt", "x\n")
+	f.as("codex", "second")
+	b, _ := f.start("second task")
+	f.write("half.txt", "half\nrest\n")
+	f.trace("commit", "--done", "-m", "Finished it", "-m", "Was cut off", "half.txt")
+	// The first task is still open, so whoever resumes it must check the file.
+	f.has(f.trace("show", a), "not recorded] half.txt")
+	out := f.trace("done", "--task", a)
+	f.has(out, "without a reason: never.txt")
+	f.lacks(out, "half.txt")
+	f.has(f.trace("show", a), "[recorded later by task "+b+"] half.txt", "[interrupted, not recorded] never.txt")
+	// The history itself stays as it was.
+	f.has(f.trace("blame", "half.txt"), "Finished it", "not recorded, probably from task "+a)
+}
+
+// Changes by an unknown author leave the overview once a task has recorded all their files.
+func TestUnknownChangesRecordedLater(t *testing.T) {
+	f := newFixture(t)
+	f.write("x.txt", "x\n")
+	f.write("y.txt", "y\n")
+	f.as("claude-code", "1")
+	f.start("first")
+	f.trace("commit", "-m", "Checked x", "-m", "Asked", "x.txt")
+	f.has(f.trace("status", "--all"), "author unknown")
+	f.trace("commit", "--done", "-m", "Checked y", "-m", "Asked", "y.txt")
+	f.lacks(f.trace("status", "--all"), "author unknown")
+}
+
 func TestUnknownAuthors(t *testing.T) {
 	f := newFixture(t)
 	f.write("old.txt", "before\n")

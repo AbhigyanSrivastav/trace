@@ -22,6 +22,8 @@ done
 if command -v npm >/dev/null; then
 	(cd dist && npm pack --silent ./npm)
 fi
+# A released installer fetches its own release, even if a newer one comes out while it runs.
+sed "s/^version=\${TRACE_VERSION:-}/version=\${TRACE_VERSION:-$version}/" install.sh >dist/install.sh
 # The plugin for directories that take a ZIP.
 if command -v zip >/dev/null; then
 	zip -qX dist/git-trace-plugin.zip plugin.json README.md LICENSE SECURITY.md skills/trace/SKILL.md assets/icon.svg

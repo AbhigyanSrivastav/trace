@@ -39,6 +39,8 @@ type Entry struct {
 type File struct {
 	Path, Added, Removed string
 	What, Why            string `json:",omitempty"`
+
+	later string // The task that recorded this file after nobody had recorded this change.
 }
 
 func open() repo {
@@ -203,6 +205,16 @@ type Task struct {
 
 // tasks groups the history, most recently active last.
 func tasks(history []Entry) (out []*Task) {
+	recorded := map[string]string{} // The next task to record each file.
+	for _, e := range slices.Backward(history) {
+		for i, f := range e.Files {
+			if e.Kind == "unrecorded" {
+				e.Files[i].later = recorded[f.Path]
+			} else {
+				recorded[f.Path] = e.Task
+			}
+		}
+	}
 	byID := map[string]*Task{}
 	for _, e := range history {
 		t := byID[e.Task]
