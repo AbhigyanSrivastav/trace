@@ -91,7 +91,7 @@ go install github.com/keeptrace/trace/cmd/git-trace@latest
 git trace install
 ```
 
-Each way you get the `git trace` command, and the skill in `~/.claude/skills/trace` for Claude Code and `~/.agents/skills/trace` for Codex. [Cursor](https://cursor.com/docs/context/skills) and other agents that read `~/.agents/skills` can find it there too, but only Claude Code and Codex are tested. To upgrade, run the same commands again. To remove the program and the skill, run `git trace uninstall`. If you used `npx keeptrace`, also run `npm uninstall -g keeptrace`.
+Each way you get the `git trace` command, and the skill in `~/.claude/skills/trace` for Claude Code and `~/.agents/skills/trace` for Codex, [Antigravity](https://antigravity.google/docs/skills), [Cursor](https://cursor.com/docs/context/skills) and others. If you use Antigravity, it is also added to `~/.gemini/config/skills/trace`. To upgrade, run the same commands again. To remove the program and the skill, run `git trace uninstall`. If you used `npx keeptrace`, also run `npm uninstall -g keeptrace`.
 
 If you already have the program, you can also get only the skill, as a plugin or for other agents:
 

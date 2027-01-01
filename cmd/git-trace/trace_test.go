@@ -36,8 +36,13 @@ func newFixture(t *testing.T) fixture {
 // as sets who runs the next commands. No agent means a person.
 func (f fixture) as(agent, session string) {
 	f.Helper()
-	for _, name := range agentVariables {
-		f.Setenv(name, "")
+	f.Setenv("AI_AGENT", "")
+	for _, a := range agents {
+		for _, name := range append(a.marks, a.session) {
+			if name != "" {
+				f.Setenv(name, "")
+			}
+		}
 	}
 	before := person
 	person = func() bool { return true }
@@ -197,21 +202,26 @@ func TestPerson(t *testing.T) {
 // An agent must never be recorded under the person's name.
 func TestAgentIsNotThePerson(t *testing.T) {
 	f := newFixture(t)
-	for i, c := range []struct{ variable, value, want string }{
-		{"OPENCODE", "1", "opencode"},
-		{"GEMINI_CLI", "1", "gemini-cli"},
-		{"CURSOR_AGENT", "1", "cursor"},
-		{"AI_AGENT", "new-agent", "new-agent"},
-		{"AI_AGENT", "", "unknown"}, // No terminal, and nothing known about it.
+	person = func() bool { return false }
+	f.write("old.txt", "nobody\n")
+	f.fails("Add --agent NAME", "commit", "-m", "Change")
+	f.trace("commit", "--agent", "brand-new", "-m", "Change")
+	f.has(f.trace("blame", "old.txt:1"), "by: brand-new · ")
+	f.as("claude-code", "1")
+	f.trace("start", "--agent", "Claude Code", "-m", "Same agent, written differently")
+	f.write("old.txt", "named\n")
+	f.trace("commit", "--agent", "claude", "--done", "-m", "Named")
+	f.has(f.trace("blame", "old.txt:1"), "by: claude-code · ", "request: Same agent")
+	for _, c := range [][2]string{
+		{"ANTIGRAVITY_CONVERSATION_ID", "antigravity"}, {"ANTIGRAVITY_AGENT", "antigravity"}, {"OPENCODE", "opencode"}, {"CURSOR_AGENT", "cursor"},
+		{"GEMINI_CLI", "gemini-cli"}, {"COPILOT_CLI", "copilot"}, {"CODEX_SANDBOX", "codex"}, {"CLAUDECODE", "claude-code"}, {"AI_AGENT", "1"},
 	} {
 		f.as("", "")
 		person = func() bool { return false }
-		f.Setenv(c.variable, c.value)
-		f.write("old.txt", fmt.Sprintln("version", i))
+		f.Setenv(c[0], "1")
+		f.write("old.txt", c[0]+"\n")
 		f.trace("commit", "-m", "Change", "-m", "Asked")
-		out := f.trace("blame", "old.txt:1")
-		f.has(out, "by: "+c.want+" · ")
-		f.lacks(out, "Dana")
+		f.has(f.trace("blame", "old.txt:1"), "by: "+c[1]+" · ")
 	}
 }
 
@@ -702,6 +712,9 @@ func TestInstall(t *testing.T) {
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
 	t.Setenv("PATH", t.TempDir())
+	if err := os.MkdirAll(filepath.Join(home, ".gemini", "config"), 0755); err != nil {
+		t.Fatal(err)
+	}
 	f := fixture{t, home}
 	f.has(f.trace("install"), "Skill installed in ~", "Git cannot find git-trace yet. Add ")
 	f.trace("install")

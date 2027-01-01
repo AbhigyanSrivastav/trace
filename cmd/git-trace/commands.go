@@ -13,31 +13,57 @@ import (
 // An open task without activity for this long is called interrupted.
 const idle = 30 * time.Minute
 
+// agents are recognised by variables that they set for the commands they run.
+var agents = []struct {
+	name    string
+	session string   // The variable with the session's ID, if there is one.
+	marks   []string // Other variables that only this agent sets.
+}{
+	{"codex", "CODEX_THREAD_ID", []string{"CODEX_SANDBOX"}},
+	{"claude-code", "CLAUDE_CODE_SESSION_ID", []string{"CLAUDECODE"}},
+	{"antigravity", "ANTIGRAVITY_CONVERSATION_ID", []string{"ANTIGRAVITY_AGENT", "ANTIGRAVITY_TRAJECTORY_ID"}},
+	{"opencode", "OPENCODE_SESSION_ID", []string{"OPENCODE"}},
+	{"cursor", "CURSOR_CONVERSATION_ID", []string{"CURSOR_AGENT"}},
+	{"copilot", "COPILOT_AGENT_SESSION_ID", []string{"COPILOT_CLI"}},
+	{"gemini-cli", "", []string{"GEMINI_CLI"}},
+	{"grok", "GROK_SESSION_ID", []string{"GROK_AGENT"}},
+	{"kiro", "KIRO_SESSION_ID", nil},
+	{"kilocode", "KILO_RUN_ID", []string{"KILO"}},
+	{"pi", "", []string{"PI_CODING_AGENT"}},
+}
+
+// detect names the agent that runs this command, or returns "".
+// shortcut: an agent started by another agent inherits its variables, and the first one listed wins. Use --agent there.
+func detect() (name, session string) {
+	for _, a := range agents {
+		if slices.ContainsFunc(append(a.marks, a.session), func(v string) bool { return v != "" && os.Getenv(v) != "" }) {
+			return a.name, os.Getenv(a.session)
+		}
+	}
+	return clip(os.Getenv("AI_AGENT"), 40), "" // Other agents give their name here.
+}
+
 // identity finds out who is running the command, and in which session.
-// shortcut: an agent started by another agent inherits its variables, and Codex wins. Use --agent there.
 func (r repo) identity(agent string) (name, session string) {
-	codex, claude := os.Getenv("CODEX_THREAD_ID"), os.Getenv("CLAUDE_CODE_SESSION_ID")
-	switch {
-	case strings.HasPrefix(strings.ToLower(agent), "codex"):
-		return agent, codex
-	case strings.HasPrefix(strings.ToLower(agent), "claude"):
-		return agent, claude
-	case agent != "":
+	if agent != "" {
+		agent = strings.ReplaceAll(strings.ToLower(clip(agent, 40)), " ", "-") // "Claude Code" is claude-code.
+		for _, a := range agents {
+			brand, _, _ := strings.Cut(a.name, "-")
+			if agent == brand {
+				agent = a.name
+			}
+			if strings.HasPrefix(agent, brand) {
+				return agent, os.Getenv(a.session)
+			}
+		}
 		return agent, ""
-	case codex != "" || os.Getenv("CODEX_SANDBOX") != "":
-		return "codex", codex
-	case claude != "" || os.Getenv("CLAUDECODE") != "":
-		return "claude-code", claude
-	case os.Getenv("OPENCODE") != "":
-		return "opencode", os.Getenv("OPENCODE_SESSION_ID")
-	case os.Getenv("GEMINI_CLI") != "":
-		return "gemini-cli", ""
-	case os.Getenv("CURSOR_AGENT") != "":
-		return "cursor", ""
-	case os.Getenv("AI_AGENT") != "": // Other agents give their name here.
-		return clip(os.Getenv("AI_AGENT"), 40), ""
-	case !person():
-		return "unknown", "" // Probably an agent that Trace does not know. Never use the person's name for it.
+	}
+	if name, session := detect(); name != "" {
+		return name, session
+	}
+	if !person() {
+		// Probably an agent that Trace does not know. It must not be recorded as the person.
+		fail("Trace cannot tell who you are. Add --agent NAME, with the same name every time")
 	}
 	if name, err := r.run(false, "", "config", "--get", "user.name"); err == nil && name != "" {
 		return name, ""
