@@ -1,0 +1,43 @@
+{
+  "name": "keeptrace",
+  "version": "0.1.2",
+  "description": "Git tracks what changed. Trace remembers why, so any AI coding agent can pick up where the last one stopped.",
+  "license": "MIT",
+  "homepage": "https://github.com/keeptrace/trace",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/keeptrace/trace.git"
+  },
+  "bugs": "https://github.com/keeptrace/trace/issues",
+  "keywords": [
+    "git",
+    "trace",
+    "claude-code",
+    "codex",
+    "ai-agents",
+    "agent-skills",
+    "history",
+    "handoff",
+    "blame",
+    "cli"
+  ],
+  "bin": {
+    "git-trace": "git-trace.js"
+  },
+  "files": [
+    "git-trace.js",
+    "bin"
+  ],
+  "os": [
+    "darwin",
+    "linux",
+    "win32"
+  ],
+  "cpu": [
+    "x64",
+    "arm64"
+  ],
+  "engines": {
+    "node": ">=18"
+  }
+}

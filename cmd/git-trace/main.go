@@ -200,8 +200,43 @@ func run(args []string, out view) {
 		most(0)
 		read(func(r repo) { r.done(o, out) })
 	default:
+		if like := closest(name); like != "" {
+			fail("%q is not a trace command. Did you mean git trace %s?", name, like)
+		}
 		fail("%q is not a trace command. See git trace help", name)
 	}
+}
+
+// closest returns the command that name is most likely a typo of, or "".
+func closest(name string) (command string) {
+	best := max(1, len(name)/3) + 1
+	for _, c := range []string{"status", "log", "show", "diff", "blame", "commit", "start", "resume", "done", "install", "uninstall", "version", "help"} {
+		if d := distance(name, c); d < best {
+			best, command = d, c
+		}
+	}
+	return command
+}
+
+// distance counts the letters to add, remove or replace to turn a into b.
+func distance(a, b string) int {
+	row := make([]int, len(b)+1)
+	for j := range row {
+		row[j] = j
+	}
+	for i := range len(a) {
+		diagonal := row[0]
+		row[0] = i + 1
+		for j := range len(b) {
+			replace := diagonal
+			if a[i] != b[j] {
+				replace++
+			}
+			diagonal = row[j+1]
+			row[j+1] = min(replace, row[j]+1, row[j+1]+1)
+		}
+	}
+	return row[len(b)]
 }
 
 func buildVersion() string {

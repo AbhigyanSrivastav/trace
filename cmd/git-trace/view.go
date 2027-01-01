@@ -229,7 +229,6 @@ func (v view) group(g group, agent string, n int) {
 		return
 	}
 	symbol, code := mark(g.state)
-	fmt.Fprintln(v)
 	if g.state == "done" {
 		v.cell("  "+v.paint(code, symbol)+" "+v.paint(dim, "What")+strings.Repeat(" ", column-4), 4+column, first.What, "")
 	} else {
@@ -245,6 +244,19 @@ func (v view) group(g group, agent string, n int) {
 	v.files(4, g.files, n)
 }
 
+// changes prints every reason with its files, below a heading. agent is who the reader expects.
+func (v view) changes(children []Child, agent string, n int) {
+	for i, g := range grouped(children) {
+		if v.pretty {
+			fmt.Fprintln(v)
+			if i == 0 {
+				v.title("  Changes")
+			}
+		}
+		v.group(g, agent, n)
+	}
+}
+
 // task prints a task with up to n files for each reason.
 func (v view) task(t *Task, n int) {
 	long := 4000
@@ -252,9 +264,7 @@ func (v view) task(t *Task, n int) {
 		long = 300 // An overview, and not someone about to continue the work.
 	}
 	v.head(t, true, long)
-	for _, g := range grouped(t.children()) {
-		v.group(g, t.agent, n)
-	}
+	v.changes(t.children(), t.agent, n)
 }
 
 // head prints what a task is, cutting its texts to long characters.

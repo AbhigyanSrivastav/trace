@@ -8,7 +8,9 @@
 - `~/.claude/skills/trace/SKILL.md`
 - `~/.agents/skills/trace/SKILL.md`
 
-It does not use `sudo`, change your shell or agent settings, or add hooks or background processes. `git trace uninstall` removes all three files.
+The npm package `keeptrace` contains the same programs and a small script that starts the right one. It has no dependencies and runs nothing when it is installed. `git trace install` then writes the two skill files.
+
+Neither way uses `sudo`, changes your shell or agent settings, or adds hooks or background processes. `git trace uninstall` removes the skill files and the program. For npm, remove the program with `npm uninstall -g keeptrace`.
 
 The skill is a text file with instructions for your agent. Installed without the program, it tells the agent to point you to the install page, and not to install anything itself. Its `allowed-tools` line lets agents that support it run `git trace` commands without asking each time.
 

@@ -236,6 +236,17 @@ func TestErrorsAndHelp(t *testing.T) {
 	f.fails("not inside a git repository", "status")
 }
 
+func TestMistypedCommand(t *testing.T) {
+	for name, want := range map[string]string{
+		"logs": "log", "stauts": "status", "comit": "commit", "diffs": "diff", "instal": "install",
+		"push": "", "ls": "", "x": "", "history": "",
+	} {
+		if got := closest(name); got != want {
+			t.Errorf("closest(%q) = %q, want %q", name, got, want)
+		}
+	}
+}
+
 func TestReasonsBehindCommits(t *testing.T) {
 	f := newFixture(t)
 	f.as("claude-code", "1")
@@ -436,6 +447,15 @@ func TestTerminal(t *testing.T) {
 	text.Reset()
 	run([]string{"status"}, view{Writer: &text, pretty: true, width: 80})
 	f.has(text.String(), "\n    Request  a long", "\n    Plan     a long", "\n    Pending  a long")
+	text.Reset()
+	run([]string{"show", id}, view{Writer: &text, pretty: true, width: 80})
+	f.has(text.String(), "\n\n  Changes\n  ✓ What     One reason")
+	if strings.Count(text.String(), "Changes\n") != 1 {
+		t.Fatalf("one heading per task:\n%s", text.String())
+	}
+	f.lacks(f.trace("show", id), "Changes")
+	text.Reset()
+	run([]string{"status"}, view{Writer: &text, pretty: true, width: 80})
 	// The commands it suggests can be pasted.
 	f.has(text.String(), "git trace resume "+id, "git trace show "+id)
 	text.Reset()
@@ -478,6 +498,18 @@ func TestNarrowTerminal(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+// Claude's directory does not accept a skill that allows its own commands.
+func TestClaudePluginSkill(t *testing.T) {
+	b, err := os.ReadFile("../../claude-plugin/skills/trace/SKILL.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := regexp.MustCompile(`(?m)^allowed-tools:.*\r?\n`).ReplaceAllString(string(trace.Skill), "")
+	if string(b) != want {
+		t.Fatal("run: grep -v '^allowed-tools:' skills/trace/SKILL.md > claude-plugin/skills/trace/SKILL.md")
 	}
 }
 

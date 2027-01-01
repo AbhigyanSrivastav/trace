@@ -193,9 +193,7 @@ func (r repo) reasons(commit string, out view) {
 			}
 			children = append(children, c)
 		}
-		for _, g := range grouped(children) {
-			out.group(g, agent, 1000)
-		}
+		out.changes(children, agent, 1000)
 	}
 	for _, t := range tasks(r.history()) {
 		if t.ID == "" || found[t.ID] == nil {

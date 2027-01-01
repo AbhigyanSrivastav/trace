@@ -21,12 +21,18 @@ jobs:
           go-version-file: go.mod
       - run: go vet ./...
       - run: go test ./...
+      - name: The npm package installs and runs
+        shell: bash
+        run: |
+          scripts/build.sh v0.0.0-ci
+          npm install -g ./dist/keeptrace-0.0.0-ci.tgz
+          git trace version | grep -x "git-trace v0.0.0-ci"
       - if: matrix.os == 'ubuntu-latest'
         run: test -z "$(gofmt -l .)"
-      - name: No compiled or other binary files
+      - name: No compiled or other binary files, except the plugin icon
         if: matrix.os == 'ubuntu-latest'
         run: |
-          if git diff --numstat "$(git hash-object -t tree /dev/null)" HEAD | grep '^-'; then
+          if git diff --numstat "$(git hash-object -t tree /dev/null)" HEAD -- . ':!claude-plugin/.claude-plugin/icon.png' | grep '^-'; then
             echo "Remove these binary files from the commit."
             exit 1
           fi
