@@ -15,6 +15,10 @@ for target in darwin/amd64 darwin/arm64 linux/amd64 linux/arm64 windows/amd64 wi
 	tar -czf "dist/git-trace_${os}_$arch.tar.gz" -C "$dir" "$name"
 	rm -r "$dir"
 done
+# The plugin for directories that take a ZIP.
+if command -v zip >/dev/null; then
+	zip -qX dist/git-trace-plugin.zip plugin.json README.md LICENSE SECURITY.md skills/trace/SKILL.md assets/icon.svg
+fi
 cd dist
 if command -v sha256sum >/dev/null; then sha256sum ./*.tar.gz; else shasum -a 256 ./*.tar.gz; fi | sed 's# \./# #' >checksums.txt
 cat checksums.txt

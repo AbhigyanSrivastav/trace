@@ -1,6 +1,8 @@
 # Trace
 
-**Git remembers what changed. Trace remembers who asked for it, why, and what is still unfinished.**
+[![CI](https://github.com/AbhigyanSrivastav/trace/actions/workflows/ci.yml/badge.svg)](https://github.com/AbhigyanSrivastav/trace/actions/workflows/ci.yml) [![Release](https://img.shields.io/github/v/release/AbhigyanSrivastav/trace)](https://github.com/AbhigyanSrivastav/trace/releases) [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+
+**Git tracks what changed. Trace remembers why, so any AI coding agent can pick up where the last one stopped.**
 
 When you move between Claude Code, Codex and your own editing, each one starts without knowing what the others did. Trace is a ledger they share. It works like Git, covers work that is not committed yet, and lets any agent pick up where another one stopped, even if that one ran out of credits halfway through a file.
 
@@ -45,6 +47,15 @@ git trace install
 
 Either way you get the `git trace` command, and the skill in `~/.claude/skills/trace` for Claude Code and `~/.agents/skills/trace` for Codex. Other agents that read `~/.agents/skills` can use it too. To upgrade, run the same command again. To remove the program and the skill, run `git trace uninstall`.
 
+If you already have the program, you can also get only the skill, as a plugin or for other agents:
+
+```sh
+claude plugin marketplace add AbhigyanSrivastav/trace && claude plugin install git-trace@trace
+npx skills add AbhigyanSrivastav/trace
+```
+
+The installer checks the download against the checksums of the release. [SECURITY.md](SECURITY.md) lists everything it puts on your machine and how to verify where a build came from.
+
 ## Use
 
 Work with your agent as usual. It records by itself. You can ask it:
@@ -86,12 +97,14 @@ Reasons are matched to your commits by file content, so they survive amend, reba
 
 Everything stays on your machine, in plain text, in `.trace`: requests, reasons, and the contents of files as they were recorded. Nothing is sent or pushed. Files that Git ignores are left out, and so are untracked `.env`, `.env.*`, `*.pem` and `*.key` files. To delete the history of a repository, delete its `.trace` folder. `git clean -fdx` deletes it too.
 
-## Develop
+## Contribute
 
-```sh
-go test ./...
-go build -o ~/.local/bin/git-trace ./cmd/git-trace && git trace install
-scripts/build.sh v0.0.0   # release archives in dist/
-```
+Issues and pull requests are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) explains how to build and test Trace, and what fits.
 
-Pushing a tag such as `v0.1.0` builds and publishes a release.
+### Release
+
+Raise `version` in `plugin.json` and `.claude-plugin/plugin.json`, merge that, and push a matching tag such as `v0.1.0`. GitHub then tests, builds and publishes the release. It stops if the versions differ.
+
+## License
+
+[MIT](LICENSE)

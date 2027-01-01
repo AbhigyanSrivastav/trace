@@ -2,16 +2,14 @@ package main
 
 import (
 	"bytes"
-	_ "embed"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
-)
 
-//go:embed SKILL.md
-var skill []byte
+	"github.com/AbhigyanSrivastav/trace"
+)
 
 // skillFiles lists where Claude Code, and Codex and others, read a user's skills.
 func skillFiles() []string {
@@ -34,7 +32,7 @@ func short(path string) string {
 }
 
 func ours(skill []byte) bool {
-	return bytes.Contains(skill, []byte("name: trace\n")) && bytes.Contains(skill, []byte("git trace"))
+	return bytes.Contains(skill, []byte("name: trace")) && bytes.Contains(skill, []byte("git trace"))
 }
 
 func install(out view) {
@@ -45,7 +43,7 @@ func install(out view) {
 	}
 	for _, path := range skillFiles() {
 		check(os.MkdirAll(filepath.Dir(path), 0755))
-		check(os.WriteFile(path, skill, 0644))
+		check(os.WriteFile(path, trace.Skill, 0644))
 		fmt.Fprintf(out, "%s %s %s\n", out.paint(green, "✓"), "Skill installed in", short(path))
 	}
 	if _, err := exec.LookPath("git-trace"); err != nil {

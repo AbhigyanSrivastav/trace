@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/AbhigyanSrivastav/trace"
 )
 
 type fixture struct {
@@ -428,7 +430,7 @@ func TestInstall(t *testing.T) {
 	f.has(f.trace("install"), "Skill installed in ~", "Git cannot find git-trace yet. Add ")
 	f.trace("install")
 	for _, p := range skillFiles() {
-		if b, err := os.ReadFile(p); err != nil || !bytes.Equal(b, skill) {
+		if b, err := os.ReadFile(p); err != nil || !bytes.Equal(b, trace.Skill) {
 			t.Fatal("skill not installed")
 		}
 	}

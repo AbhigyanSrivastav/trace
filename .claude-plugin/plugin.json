@@ -1,0 +1,25 @@
+{
+  "name": "git-trace",
+  "version": "0.1.0",
+  "description": "Records which agent changed what, for which request, and why, so that any coding agent can pick up where the last one stopped. Built on Git, and everything stays on your machine.",
+  "author": {
+    "name": "Abhigyan Srivastav",
+    "url": "https://github.com/AbhigyanSrivastav"
+  },
+  "homepage": "https://github.com/AbhigyanSrivastav/trace",
+  "repository": "https://github.com/AbhigyanSrivastav/trace",
+  "license": "MIT",
+  "keywords": [
+    "git",
+    "history",
+    "handoff",
+    "resume",
+    "memory",
+    "blame",
+    "provenance",
+    "multi-agent",
+    "claude-code",
+    "codex"
+  ],
+  "displayName": "Git Trace"
+}
