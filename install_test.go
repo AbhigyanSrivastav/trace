@@ -63,7 +63,17 @@ func TestInstallAndUninstallKeepOtherSettings(t *testing.T) {
 	if info, err := os.Stat(binary()); err != nil || info.Mode()&0111 == 0 {
 		t.Fatal("binary not installed")
 	}
+	for _, p := range []string{".claude/skills/trace/SKILL.md", ".agents/skills/trace/SKILL.md"} {
+		if !strings.Contains(text(filepath.Join(home, p)), "name: trace") {
+			t.Fatal("skill not installed")
+		}
+	}
 	uninstall()
+	for _, p := range []string{".claude/skills/trace", ".agents/skills/trace"} {
+		if _, err := os.Stat(filepath.Join(home, p)); !os.IsNotExist(err) {
+			t.Fatal("skill left behind")
+		}
+	}
 	if got := text(link); got != original {
 		t.Fatalf("settings not restored:\n%s", got)
 	}

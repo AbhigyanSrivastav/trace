@@ -8,7 +8,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -78,11 +77,12 @@ func matches(e Event, before, after string) bool {
 	return before != after && e.Input.Old != "" && strings.Replace(before, e.Input.Old, e.Input.New, n) == after
 }
 func main() {
-	if len(os.Args) > 1 && slices.Contains([]string{"install", "uninstall", "history", "hook"}, os.Args[1]) {
+	// The older experiment below also has a log command, which takes at least two paths.
+	if len(os.Args) > 1 && len(os.Args) < 4 {
 		os.Exit(command(os.Args[1:]))
 	}
 	if len(os.Args) < 4 {
-		panic("usage: trace install | trace uninstall | trace history [PATH] | trace claude|codex STATE_DIR ABSOLUTE_FILE...")
+		panic("usage: trace install | trace uninstall | trace log [PATH] | trace blame FILE | trace claude|codex STATE_DIR ABSOLUTE_FILE...")
 	}
 	agent, dir := os.Args[1], os.Args[2]
 	if agent == "log" {

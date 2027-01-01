@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	_ "embed"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -9,6 +10,9 @@ import (
 	"slices"
 	"strings"
 )
+
+//go:embed SKILL.md
+var skill []byte
 
 // member is one key of a JSON object. Settings are edited as ordered raw members
 // so everything that is not Trace's stays as the user wrote it.
@@ -18,8 +22,8 @@ type member struct {
 }
 
 type settings struct {
-	agent, path string
-	data        []byte
+	agent, path, skill string
+	data               []byte
 }
 
 func binary() string {
@@ -40,6 +44,8 @@ func install() {
 	check(os.MkdirAll(filepath.Dir(binary()), 0755))
 	replace(binary(), b, 0755)
 	for _, f := range files {
+		check(os.MkdirAll(filepath.Dir(f.skill), 0755))
+		replace(f.skill, skill, 0644)
 		replace(f.path, f.data, 0600)
 		if f.agent == "claude" {
 			fmt.Println("Claude Code is ready.")
@@ -52,7 +58,13 @@ func install() {
 
 func uninstall() {
 	for _, f := range edited(false) {
-		replace(f.path, f.data, 0600)
+		if f.data != nil {
+			replace(f.path, f.data, 0600)
+		}
+		if b, err := os.ReadFile(f.skill); err == nil && ours(b) {
+			check(os.Remove(f.skill))
+			os.Remove(filepath.Dir(f.skill)) // Fails harmlessly if the user added files.
+		}
 	}
 	if err := os.Remove(binary()); err != nil && !os.IsNotExist(err) {
 		panic(err)
@@ -61,7 +73,10 @@ func uninstall() {
 	fmt.Println("Trace is uninstalled. Recorded history stays in each repo's .git folder.")
 }
 
-// edited returns the settings files to write, with Trace's hooks added or removed.
+func ours(skill []byte) bool { return bytes.Contains(skill, []byte("~/.trace/trace")) }
+
+// edited returns what to write for each agent found, with Trace's hooks added or removed.
+// Nil data means the settings need no change.
 func edited(add bool) (out []settings) {
 	home, err := os.UserHomeDir()
 	check(err)
@@ -77,11 +92,16 @@ func edited(add bool) (out []settings) {
 			continue
 		}
 		path := filepath.Join(dir, a.file)
+		skills := filepath.Join(dir, "skills")
+		if a.agent == "codex" {
+			skills = filepath.Join(home, ".agents", "skills")
+		}
+		f := settings{agent: a.agent, path: path, skill: filepath.Join(skills, "trace", "SKILL.md")}
+		if b, err := os.ReadFile(f.skill); add && err == nil && !ours(b) {
+			panic(f.skill + " is a different skill, rename it and run this again")
+		}
 		old, err := os.ReadFile(path)
 		if os.IsNotExist(err) {
-			if !add {
-				continue
-			}
 			old = []byte("{}")
 		} else {
 			check(err)
@@ -91,8 +111,9 @@ func edited(add bool) (out []settings) {
 			panic(fmt.Sprintf("%s was left alone because Trace cannot read it: %v", path, err))
 		}
 		if add || !bytes.Equal(data, old) {
-			out = append(out, settings{a.agent, path, data})
+			f.data = data
 		}
+		out = append(out, f)
 	}
 	return out
 }

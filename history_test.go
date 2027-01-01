@@ -68,9 +68,7 @@ func (f fixture) lacks(got string, unwanted ...string) {
 
 func TestNextAgentSeesEveryChange(t *testing.T) {
 	f := newFixture(t)
-	if got := f.hook("claude", "a", "SessionStart", ""); got != "" {
-		t.Fatalf("history before any change: %s", got)
-	}
+	f.lacks(f.hook("claude", "a", "SessionStart", ""), "latest change")
 	f.hook("claude", "a", "UserPromptSubmit", "split the parser")
 	f.hook("claude", "a", "PreToolUse", "")
 	f.write("dir/new file.txt", strings.Repeat("large\n", 10000))
@@ -82,8 +80,8 @@ func TestNextAgentSeesEveryChange(t *testing.T) {
 	f.has(f.hook("codex", "b", "SessionStart", ""), "still working or was cut off")
 	f.hook("claude", "a", "PreToolUse", "")
 	f.write("second.txt", "two\n")
-	if command([]string{"history"}) != 0 { // An agent may look at the history in the middle of its own step.
-		t.Fatal("history failed")
+	if command([]string{"log"}) != 0 { // An agent may look at the history in the middle of its own step.
+		t.Fatal("log failed")
 	}
 	f.hook("claude", "a", "PostToolUse", "")
 	f.write("second.txt", "formatted\n")

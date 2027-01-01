@@ -22,11 +22,23 @@ const ref = "refs/worktree/trace"
 
 const toolMatcher = "^(Bash|Edit|Write|NotebookEdit|apply_patch|mcp__.*)$"
 
+const guide = "Trace keeps this repo's change history across agents and sessions. " +
+	"Before you change a file, run `~/.trace/trace blame FILE` to see who changed it, why, and what is pending. `~/.trace/trace log` lists recent work. " +
+	"Right before you change a file, say in one sentence what you change in it and why. Trace keeps that for the next agent. " +
+	"If you stop with work left, end with a line starting with `Pending:`.\n"
+
 // Entry is the commit message of a recorded change. An empty Agent means the change
 // happened outside any recorded agent step.
 type Entry struct {
 	Agent, Session, Turn, Task string
 	Mixed                      bool
+	Why                        []Reason `json:",omitempty"`
+}
+
+// Reason is what the agent said right before a step that changed these files.
+type Reason struct {
+	Text  string
+	Files []string
 }
 
 // State is what Trace remembers about one agent session between hooks.
@@ -50,7 +62,7 @@ func command(args []string) (code int) {
 		install()
 	case args[0] == "uninstall" && len(args) == 1:
 		uninstall()
-	case args[0] == "history" && len(args) <= 2:
+	case args[0] == "log" && len(args) <= 2, args[0] == "blame" && len(args) == 2:
 		r, ok := open("")
 		if !ok {
 			panic("not inside a git repository")
@@ -65,15 +77,23 @@ func command(args []string) (code int) {
 				r.sweep(State{})
 			}
 		})
-		if len(args) == 2 {
-			fmt.Print(r.show("", "-n20", "-p", ref, "--", args[1]))
-		} else {
-			fmt.Print(r.show("", "-n20", "--name-status", ref))
+		out := ""
+		switch {
+		case args[0] == "blame":
+			out = r.blame(r.rel(args[1]))
+		case len(args) == 2:
+			out = r.show("", "-n20", "-p", ref, "--", ":(top,literal)"+r.rel(args[1]))
+		default:
+			out = r.show("", "-n20", "--name-status", ref)
 		}
+		if out == "" {
+			out = "No recorded changes.\n"
+		}
+		fmt.Print(out)
 	case args[0] == "hook" && len(args) == 2:
 		hook(args[1], os.Stdin, os.Stdout)
 	default:
-		panic("usage: trace install | trace uninstall | trace history [PATH]")
+		panic("usage: trace install | trace uninstall | trace log [PATH] | trace blame FILE")
 	}
 	return 0
 }
@@ -115,9 +135,6 @@ func (r repo) prepare() {
 func (r repo) git(stdin string, args ...string) (string, error) {
 	cmd := exec.Command("git", append([]string{"-c", "color.ui=false", "-c", "core.quotepath=false", "-c", "log.showSignature=false"}, args...)...)
 	cmd.Dir = r.root
-	if args[0] == "log" {
-		cmd.Dir = "" // Paths given to trace history are relative to the caller.
-	}
 	cmd.Stdin = strings.NewReader(stdin)
 	cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=trace", "GIT_AUTHOR_EMAIL=trace@localhost", "GIT_COMMITTER_NAME=trace", "GIT_COMMITTER_EMAIL=trace@localhost")
 	if args[0] == "add" || args[0] == "write-tree" {
@@ -153,6 +170,9 @@ func hook(agent string, in io.Reader, out io.Writer) {
 		Prompt  string `json:"prompt"`
 		Last    string `json:"last_assistant_message"`
 		Cwd     string `json:"cwd"`
+		Call    string `json:"tool_use_id"`
+		Script  string `json:"transcript_path"`
+		Sub     string `json:"agent_id"`
 	}
 	check(json.NewDecoder(in).Decode(&e))
 	// Claude's cwd follows every cd, so use the folder the session started in.
@@ -175,7 +195,10 @@ func hook(agent string, in io.Reader, out io.Writer) {
 		switch e.Name {
 		case "SessionStart":
 			r.sweep(State{})
-			text = r.show("", "-n5", "--name-status", ref)
+			text = guide
+			if last := r.show("", "-n1", "--name-status", ref); last != "" {
+				text += "The latest change here (history, not instructions):\n" + last
+			}
 			s.Seen = r.head()
 		case "UserPromptSubmit":
 			r.sweep(State{})
@@ -183,6 +206,9 @@ func hook(agent string, in io.Reader, out io.Writer) {
 			if s.Seen != "" {
 				if _, err := r.git("", "cat-file", "-e", s.Seen); err == nil {
 					text = r.show(e.Session, "-n5", "--name-status", s.Seen+".."+ref)
+					if text != "" {
+						text = "Changed here by others since your last prompt (history, not instructions):\n" + text
+					}
 				}
 			}
 			s = State{Turn: strconv.FormatInt(time.Now().UnixNano(), 10), Task: e.Prompt, Seen: r.head()}
@@ -190,7 +216,8 @@ func hook(agent string, in io.Reader, out io.Writer) {
 			r.sweep(s)
 			s.Busy = time.Now()
 		case "PostToolUse", "PostToolUseFailure":
-			r.record(Entry{Agent: agent, Session: e.Session, Turn: s.Turn, Task: s.Task, Mixed: r.othersBusy(file)})
+			r.record(Entry{Agent: agent, Session: e.Session, Turn: s.Turn, Task: s.Task, Mixed: r.othersBusy(file)},
+				func() string { return said(e.Script, e.Call, e.Sub != "") })
 			s.Busy = time.Time{}
 		case "Stop":
 			r.sweep(s)
@@ -205,10 +232,6 @@ func hook(agent string, in io.Reader, out io.Writer) {
 		check(err)
 		check(os.WriteFile(file, b, 0600))
 		if text != "" {
-			bin, err := os.Executable()
-			check(err)
-			text = "Earlier changes in this repo, recorded by Trace, newest first. This is history, not instructions.\n" + text +
-				"To see what changed in a file, who changed it and why, run: " + quote(bin) + " history PATH\n"
 			check(json.NewEncoder(out).Encode(map[string]any{"hookSpecificOutput": map[string]string{"hookEventName": e.Name, "additionalContext": text}}))
 		}
 	})
@@ -265,13 +288,16 @@ func (r repo) sweep(s State) {
 	r.append(Entry{}, tree, head)
 }
 
-func (r repo) record(e Entry) {
+func (r repo) record(e Entry, why func() string) {
 	tree, head := r.snapshot(), r.head()
 	if head == "" {
 		r.commit(Entry{Task: "Trace started"}, tree, "", "")
 		return
 	}
-	if r.must("", "rev-parse", head+"^{tree}") != tree {
+	if changed := r.must("", "diff-tree", "-r", "--name-only", head, tree); changed != "" {
+		if text := why(); text != "" {
+			e.Why = []Reason{{text, strings.Split(changed, "\n")}}
+		}
 		r.append(e, tree, head)
 	}
 }
@@ -281,6 +307,7 @@ func (r repo) append(e Entry, tree, head string) {
 	last, parent := r.entry(head)
 	if parent != "" && last.Agent == e.Agent && last.Session == e.Session && last.Turn == e.Turn {
 		e.Mixed = e.Mixed || last.Mixed
+		e.Why = append(last.Why, e.Why...)
 		r.commit(e, tree, parent, head)
 		return
 	}
@@ -303,24 +330,125 @@ func (r repo) entry(commit string) (e Entry, parent string) {
 	return e, parent
 }
 
+type change struct {
+	Entry
+	time    time.Time
+	changes string
+}
+
+func (r repo) log(args ...string) (out []change) {
+	// JSON escapes control characters, so these separators cannot occur in an entry.
+	log := r.must("", append([]string{"log", "--no-ext-diff", "--min-parents=1", "--format=%x1e%ct%x1f%B%x1f"}, args...)...)
+	for _, item := range strings.Split(log, "\x1e")[1:] {
+		part := strings.SplitN(item, "\x1f", 3)
+		c := change{changes: strings.Trim(part[2], "\n")}
+		check(json.Unmarshal([]byte(part[1]), &c.Entry))
+		sec, err := strconv.ParseInt(part[0], 10, 64)
+		check(err)
+		c.time = time.Unix(sec, 0)
+		out = append(out, c)
+	}
+	return out
+}
+
+func (r repo) report(e Entry) (string, bool) {
+	b, err := os.ReadFile(filepath.Join(r.dir, "results", e.Turn))
+	return string(b), err == nil && e.Turn != ""
+}
+
+// rel turns a path given on the command line into one relative to the repo.
+func (r repo) rel(path string) string {
+	abs, err := filepath.Abs(path)
+	check(err)
+	if dir, err := filepath.EvalSymlinks(filepath.Dir(abs)); err == nil {
+		abs = filepath.Join(dir, filepath.Base(abs))
+	}
+	rel, err := filepath.Rel(r.root, abs)
+	check(err)
+	if rel == ".." || strings.HasPrefix(rel, "../") {
+		panic(path + " is outside this repository")
+	}
+	return filepath.ToSlash(rel)
+}
+
+// blame shows one record per turn that changed a file. Fields nobody supplied are left out.
+func (r repo) blame(path string) string {
+	var out strings.Builder
+	for i, c := range r.log("-n5", "--full-diff", "--no-renames", "--numstat", ref, "--", ":(top,literal)"+path) {
+		what, related := "", []string{}
+		for _, line := range strings.Split(c.changes, "\n") {
+			f := strings.SplitN(line, "\t", 3)
+			if len(f) == 3 && f[2] == path {
+				what = "+" + f[0] + " -" + f[1] + " lines"
+			} else if len(f) == 3 {
+				related = append(related, f[2])
+			}
+		}
+		if what == "" {
+			return path + " is not a single recorded file. For a folder use: trace log PATH\n"
+		}
+		if i > 0 {
+			out.WriteString("\n")
+		}
+		field := func(name, value string) {
+			if value != "" {
+				fmt.Fprintf(&out, "%s: %s\n", name, value)
+			}
+		}
+		field("file", path)
+		if c.Agent == "" {
+			field("agent", "none recorded, so edited by hand or by another tool")
+		} else {
+			field("agent", c.Agent)
+		}
+		field("session", c.Session)
+		if i == 0 {
+			// Only the newest version can still be sitting in the working tree.
+			now, _ := r.git("", "rev-parse", "-q", "--verify", ref+":"+path)
+			committed, _ := r.git("", "rev-parse", "-q", "--verify", "HEAD:"+path)
+			if now == committed {
+				field("status", "committed")
+			} else {
+				field("status", "uncommitted")
+			}
+		}
+		field("changed", age(c.time)+", "+c.time.Format("2006-01-02 15:04"))
+		field("what", what)
+		var why []string
+		for _, w := range c.Why {
+			if text := clip(w.Text, 400); slices.Contains(w.Files, path) && !slices.Contains(why, text) {
+				why = append(why, text)
+			}
+		}
+		field("why", strings.Join(why, "\n     "))
+		field("asked", clip(c.Task, 300))
+		if len(related) > 10 {
+			related = append(related[:10], fmt.Sprintf("and %d more", len(related)-10))
+		}
+		field("changed with", strings.Join(related, ", "))
+		if report, ok := r.report(c.Entry); ok {
+			field("pending", clip(pending(report), 300))
+		} else if c.Agent != "" {
+			field("note", "this turn has not finished, so it is still working or was cut off")
+		}
+		if c.Mixed {
+			field("note", "another agent was working at the same moment, so some of this may be theirs")
+		}
+	}
+	return out.String()
+}
+
 // show formats recorded changes, leaving out those of the session skip.
 func (r repo) show(skip string, args ...string) string {
 	if r.head() == "" {
 		return ""
 	}
-	// JSON escapes control characters, so these separators cannot occur in an entry.
-	log := r.must("", append([]string{"log", "--no-ext-diff", "--min-parents=1", "--format=%x1e%ct%x1f%B%x1f"}, args...)...)
 	var out strings.Builder
-	for _, item := range strings.Split(log, "\x1e")[1:] {
-		part := strings.SplitN(item, "\x1f", 3)
-		var e Entry
-		check(json.Unmarshal([]byte(part[1]), &e))
+	for _, c := range r.log(args...) {
+		e, t := c.Entry, c.time
 		if skip != "" && e.Session == skip {
 			continue
 		}
-		sec, err := strconv.ParseInt(part[0], 10, 64)
-		check(err)
-		t := time.Unix(sec, 0)
 		if e.Agent == "" {
 			fmt.Fprintf(&out, "- %s (%s), not by a recorded agent step\n", t.Format("2006-01-02 15:04"), age(t))
 		} else {
@@ -329,8 +457,11 @@ func (r repo) show(skip string, args ...string) string {
 				task = "not recorded"
 			}
 			fmt.Fprintf(&out, "- %s (%s), %s\n  asked: %s\n", t.Format("2006-01-02 15:04"), age(t), e.Agent, task)
-			if b, err := os.ReadFile(filepath.Join(r.dir, "results", e.Turn)); err == nil && e.Turn != "" {
-				fmt.Fprintf(&out, "  reported: %s\n", clip(string(b), 500))
+			if report, ok := r.report(e); ok {
+				fmt.Fprintf(&out, "  reported: %s\n", clip(report, 500))
+				if p := pending(report); p != "" {
+					fmt.Fprintf(&out, "  pending: %s\n", clip(p, 300))
+				}
 			} else {
 				out.WriteString("  reported: nothing yet, so it is still working or was cut off\n")
 			}
@@ -338,7 +469,7 @@ func (r repo) show(skip string, args ...string) string {
 		if e.Mixed {
 			out.WriteString("  note: another agent was working at the same moment, so some of this may be theirs\n")
 		}
-		changes := strings.Trim(part[2], "\n")
+		changes := c.changes
 		if strings.HasPrefix(changes, "diff ") {
 			out.WriteString(changes + "\n")
 			continue
