@@ -412,11 +412,11 @@ func TestParallelTasksInOneSession(t *testing.T) {
 func TestStates(t *testing.T) {
 	work := Task{ID: "a", open: true, active: time.Now(), planned: []string{"x", "y"},
 		entries: []Entry{{Kind: "unrecorded", Files: []File{{Path: "x"}}}}}
-	if got := work.children(); work.state() != "in progress" || got[0].state != "in progress, not recorded" || got[1].state != "not started" {
+	if got := work.children(false); work.state() != "in progress" || got[0].state != "in progress, not recorded" || got[1].state != "not started" {
 		t.Fatalf("%s %+v", work.state(), got)
 	}
 	work.active = time.Now().Add(-2 * idle)
-	if got := work.children(); work.state() != "interrupted" || got[0].state != "interrupted, not recorded" {
+	if got := work.children(false); work.state() != "interrupted" || got[0].state != "interrupted, not recorded" {
 		t.Fatalf("%s %+v", work.state(), got)
 	}
 }
@@ -477,7 +477,7 @@ func TestTerminal(t *testing.T) {
 	f.has(text.String(), "\x1b[2m    What\x1b[0m       One reason", "Not started", "In progress, not recorded", "and 4 more")
 	text.Reset()
 	run([]string{"log"}, view{Writer: &text, pretty: true, width: 100})
-	f.has(text.String(), "\n\n  What       One reason\n\n  Why        a long request", "\n\n  Files      some/")
+	f.has(text.String(), "● Task "+id+"  in progress", "\n\n  Change  ", "\n\n    What       One reason\n\n    Why        a long request", "\n\n    Files      some/")
 	text.Reset()
 	run([]string{"status"}, view{Writer: &text, pretty: true, width: 80})
 	f.has(text.String(), "\n\n    Request    a long", "\n\n    Plan       a long", "\n\n    Pending    a long")
@@ -519,9 +519,50 @@ func TestDoneMeansNothingLeft(t *testing.T) {
 	}
 	f.as("codex", "2")
 	f.has(pretty("done", "--task", id), "✓ Task "+id+"  done")
-	f.has(pretty("status"), "Done\n", "✓ "+id)
+	f.has(pretty("status"), "Done\n", "✓ Task "+id)
 	f.lacks(pretty("show", id), "work left", "Pending")
 	f.lacks(pretty("status"), "Unfinished", "git trace resume")
+}
+
+// People see each request once, with every change below it, also when two changes touch the same file.
+func TestChangesGroupedByTask(t *testing.T) {
+	f := newFixture(t)
+	f.as("claude-code", "1")
+	first, _ := f.start("first request")
+	f.write("a.txt", "1\n")
+	f.trace("commit", "-m", "One", "-m", "Because")
+	f.write("a.txt", "2\n")
+	f.trace("commit", "--done", "-m", "Two", "-m", "Because")
+	second, _ := f.start("second request")
+	f.write("b.txt", "1\n")
+	f.trace("commit", "--done", "-m", "Three", "-m", "Because", "--pending", "tests")
+	pretty := func(args ...string) string {
+		var text bytes.Buffer
+		run(args, view{Writer: &text, pretty: true, width: 80})
+		return text.String()
+	}
+	inOrder := func(text string, parts ...string) {
+		t.Helper()
+		at := 0
+		for _, part := range parts {
+			i := strings.Index(text[at:], part)
+			if i < 0 {
+				t.Fatalf("missing %q after the parts before it:\n%s", part, text)
+			}
+			at += i + len(part)
+		}
+	}
+	inOrder(pretty("log"), "○ Task "+second, "Change  ", "Three", "✓ Task "+first, "Change 2 of 2", "Two", "Change 1 of 2", "One")
+	if n := strings.Count(pretty("log"), "first request"); n != 1 {
+		t.Fatalf("request shown %d times", n)
+	}
+	inOrder(pretty("log", "-n", "2"), second, first, "Change 2 of 2", "Two")
+	f.lacks(pretty("log", "-n", "2"), "Change 1 of 2")
+	f.lacks(pretty("log", "b.txt"), first)
+	inOrder(pretty("log", "-p", "a.txt"), "Two", "+2", "One", "+1")
+	inOrder(pretty("show", first), "Change 1 of 2", "One", "Change 2 of 2", "Two")
+	inOrder(f.trace("show", first), "One", "Two")
+	inOrder(pretty("status"), "○ 1 with work left   ✓ 1 done", "Unfinished tasks", second, "Pending    tests", "Request    second request", "Done", "✓ Task "+first, "git trace resume "+second)
 }
 
 // A change that nobody explained has no task, so there is no ID to suggest.
@@ -534,8 +575,8 @@ func TestNoTaskToSuggest(t *testing.T) {
 	f.trace("done")
 	var text bytes.Buffer
 	run([]string{"status"}, view{Writer: &text, pretty: true, width: 80})
-	f.has(text.String(), "Older changes without a reason", "stray.txt")
-	f.lacks(text.String(), "git trace show")
+	f.has(text.String(), "? Older changes without a reason: 1 (git trace status --all)")
+	f.lacks(text.String(), "git trace show", "No recorded work")
 }
 
 func TestNarrowTerminal(t *testing.T) {

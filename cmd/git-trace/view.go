@@ -268,12 +268,26 @@ func (v view) group(g group, agent string, n int) {
 	v.files(4, g.files, n)
 }
 
-// changes prints every reason with its files, below a heading. agent is who the reader expects.
+// changes prints every reason with its files, numbered if there are several. agent is who the reader expects.
 func (v view) changes(children []Child, agent string, n int) {
-	for i, g := range grouped(children) {
+	groups := grouped(children)
+	number, total := 0, 0
+	for _, g := range groups {
+		if g.state == "recorded" {
+			total++
+		}
+	}
+	for i, g := range groups {
 		if v.pretty {
+			recorded := g.state == "recorded"
+			if recorded {
+				number++
+			}
 			fmt.Fprintln(v)
-			if i == 0 {
+			if total > 1 && recorded {
+				v.title(ordinal(number, total))
+				fmt.Fprintln(v)
+			} else if total < 2 && i == 0 {
 				v.title("  Changes")
 				fmt.Fprintln(v)
 			}
@@ -282,14 +296,53 @@ func (v view) changes(children []Child, agent string, n int) {
 	}
 }
 
-// task prints a task with up to n files for each reason.
-func (v view) task(t *Task, n int) {
+// summary counts the tasks in each state, so that one line says where things stand.
+func (v view) summary(all []*Task) {
+	var parts []string
+	width := 0
+	for _, state := range []string{"in progress", "interrupted", "work left", "done"} {
+		n := 0
+		for _, t := range all {
+			if t.state() == state {
+				n++
+			}
+		}
+		if n > 0 {
+			symbol, code := mark(state)
+			if state == "work left" {
+				state = "with work left"
+			}
+			part := fmt.Sprintf("%s %d %s", symbol, n, state)
+			if width += utf8.RuneCountInString(part) + 3; width > v.width && len(parts) > 0 {
+				part, width = "\n"+part, len(part)
+			}
+			parts = append(parts, strings.Replace(part, symbol, v.paint(code, symbol), 1))
+		}
+	}
+	if len(parts) > 0 {
+		fmt.Fprintln(v, strings.ReplaceAll(strings.Join(parts, "   "), "   \n", "\n"))
+	}
+}
+
+// left prints a task that ended with work left, starting with that work.
+func (v view) left(t *Task) {
+	if !v.pretty {
+		v.head(t, false, 300)
+		return
+	}
+	v.lead(t)
+	v.field(4, "Pending", clip(t.pending, 300), bold)
+	v.field(4, "Request", clip(t.prompt, 150), "")
+}
+
+// task prints a task with up to n files for each reason, and with its latest or every record of a file.
+func (v view) task(t *Task, n int, every bool) {
 	long := 4000
 	if n < 30 {
 		long = 300 // An overview, and not someone about to continue the work.
 	}
 	v.head(t, true, long)
-	v.changes(t.children(), t.agent, n)
+	v.changes(t.children(every), t.agent, n)
 }
 
 // head prints what a task is, cutting its texts to long characters.
@@ -305,13 +358,18 @@ func (v view) head(t *Task, plan bool, long int) {
 		}
 		return
 	}
-	symbol, code := mark(t.state())
-	v.row(symbol+" Task "+t.ID, code, 15, t.state()+" · "+t.agent+" · "+age(t.active), dim)
+	v.lead(t)
 	v.field(4, "Request", prompt, bold)
 	if plan {
 		v.field(4, "Plan", intent, "")
 	}
 	v.field(4, "Pending", pending, "")
+}
+
+// lead prints the sign, the ID and the state of a task.
+func (v view) lead(t *Task) {
+	symbol, code := mark(t.state())
+	v.row(symbol+" Task "+t.ID, code, 15, t.state()+" · "+t.agent+" · "+age(t.active), dim)
 }
 
 // short prints a finished task on one line.
@@ -324,7 +382,7 @@ func (v view) short(t *Task) {
 		}
 		return
 	}
-	state, lead, text := "done", " "+t.ID+"  ", t.prompt
+	state, lead, text := "done", " Task "+t.ID+" ", t.prompt
 	if t.ID == "" {
 		state, lead, text = "not recorded", "", names(t.entries[0].Files, 3)
 	}

@@ -127,7 +127,7 @@ func (r repo) resume(o options, out view) {
 		out.note("note", t.agent+" "+fmt.Sprintf(left, age(t.active)))
 	}
 	r.sweep(r.history())
-	out.task(find(tasks(r.history()), t.ID), 30)
+	out.task(find(tasks(r.history()), t.ID), 30, false)
 	r.commit(e)
 	if out.pretty {
 		fmt.Fprintln(out)
@@ -296,7 +296,7 @@ func (r repo) done(o options, out view) {
 // unexplained names files that were found changed after an interruption and that nobody has explained since.
 func (r repo) unexplained(id string, out view) {
 	var files []string
-	for _, c := range find(tasks(r.history()), id).children() {
+	for _, c := range find(tasks(r.history()), id).children(false) {
 		if strings.HasSuffix(c.state, "not recorded") {
 			files = append(files, c.Path)
 		}
@@ -359,6 +359,10 @@ func (r repo) status(everything bool, out view) {
 		}
 	}
 	sections := 0
+	if out.pretty && len(open)+len(later)+len(finished) > 0 {
+		out.summary(slices.Concat(open, later, finished))
+		sections++
+	}
 	section := func(title string) {
 		if out.pretty {
 			if sections++; sections > 1 {
@@ -387,16 +391,13 @@ func (r repo) status(everything bool, out view) {
 			out.apart()
 		}
 		if t.open {
-			out.task(t, 8)
+			out.task(t, 8, false)
 		} else {
-			out.head(t, false, 300)
+			out.left(t)
 		}
 	}
 	if len(finished) > 0 {
 		section("Done")
-		if out.pretty {
-			out.hint("  Task     When         Request")
-		}
 	}
 	for i, t := range finished {
 		if i == 5 && !everything {
@@ -405,10 +406,22 @@ func (r repo) status(everything bool, out view) {
 		}
 		out.short(t)
 	}
-	if len(unowned) > 0 {
+	if len(unowned) > 0 && out.pretty && !everything {
+		files := 0
+		for _, t := range unowned {
+			files += len(t.entries[0].Files)
+		}
+		if sections > 0 {
+			out.apart()
+		}
+		out.row("? ", yellow, 2, fmt.Sprintf("Older changes without a reason: %d (git trace status --all)", files), dim)
+	} else if len(unowned) > 0 {
 		section("Older changes without a reason")
 	}
 	for i, t := range unowned {
+		if out.pretty && !everything {
+			break // Counted above.
+		}
 		if i == 5 && !everything {
 			out.hint(fmt.Sprintf("%d older: git trace status --all", len(unowned)-i))
 			break
@@ -419,11 +432,12 @@ func (r repo) status(everything bool, out view) {
 	if len(listed)+len(unknown)+len(unowned) == 0 {
 		fmt.Fprintln(out, "No recorded work yet.")
 	} else if out.pretty && len(listed) > 0 {
-		fmt.Fprintln(out)
+		section("What you can do")
 		if len(open)+len(later) > 0 {
-			out.row("git trace resume "+listed[0].ID, dim, 25, "continue this task", dim)
+			out.row("  Tell your agent", "", 27, `"check my trace and start what's left"`, "")
+			out.row("  git trace resume "+listed[0].ID, "", 27, "Continue the first task", dim)
 		}
-		out.row("git trace show "+listed[0].ID, dim, 25, "see its files and reasons", dim)
+		out.row("  git trace show "+listed[0].ID, "", 27, "See what was changed for it, and why", dim)
 	}
 }
 
@@ -448,14 +462,23 @@ type Child struct {
 	agent, state string
 }
 
-func (t Task) children() (out []Child) {
+// children lists the files of a task with their latest state, or with every record of them.
+func (t Task) children(every bool) (out []Child) {
 	index := func(path string) int {
-		return slices.IndexFunc(out, func(c Child) bool { return c.Path == path })
+		for i, c := range slices.Backward(out) {
+			if c.Path == path {
+				return i
+			}
+		}
+		return -1
 	}
 	for _, e := range t.entries {
 		for _, f := range e.Files {
 			c := Child{f, e.Agent, "recorded"}
 			i := index(f.Path)
+			if every && i >= 0 && out[i].state == "recorded" {
+				i = -1
+			}
 			if e.Kind == "unrecorded" {
 				c.state = t.state() + ", not recorded"
 				if !t.open {
@@ -524,7 +547,7 @@ func (r repo) blame(path string, out view) {
 			fmt.Fprintln(out)
 		}
 		if out.pretty {
-			out.row("Record "+e.commit[:8], yellow, 17, who(e)+" · "+age(e.time), dim)
+			out.row("Change "+e.commit[:8], yellow, 17, who(e)+" · "+age(e.time), dim)
 		} else {
 			field("file", rel)
 			field("agent", who(e))
@@ -588,24 +611,107 @@ func (r repo) log(o options, out view) {
 		rel := r.rel(p)
 		rels, specs = append(rels, rel), append(specs, ":(top,literal)"+rel)
 	}
-	n := 0
-	for _, e := range slices.Backward(r.history()) {
-		if len(e.Files) == 0 || !e.touches(rels) {
-			continue
+	history := r.history()
+	var entries []Entry
+	for _, e := range slices.Backward(history) {
+		if len(e.Files) > 0 && e.touches(rels) && len(entries) < o.count {
+			entries = append(entries, e)
 		}
-		if n++; n > o.count {
-			break
-		}
-		if n > 1 {
-			out.apart()
-		}
-		out.record(e, 10)
+	}
+	if len(entries) == 0 {
+		fmt.Fprintln(out, "No recorded changes.")
+	}
+	patch := func(e Entry) {
 		if o.patch {
+			fmt.Fprintln(out)
 			fmt.Fprintln(out, r.own(append([]string{"show", "--format=", out.colors(), "--no-ext-diff", "--no-renames", e.commit, "--"}, specs...)...))
 		}
 	}
-	if n == 0 {
-		fmt.Fprintln(out, "No recorded changes.")
+	if !out.pretty {
+		for _, e := range entries {
+			out.record(e, 10)
+			patch(e)
+		}
+		return
+	}
+	// People see each request once, with its changes below it.
+	all := tasks(history)
+	shown := map[string]bool{}
+	for i, e := range entries {
+		id := e.owner()
+		if id != "" && shown[id] {
+			continue
+		}
+		shown[id] = true
+		if i > 0 {
+			out.apart()
+		}
+		if id == "" {
+			out.record(e, 10)
+			patch(e)
+			continue
+		}
+		t := find(all, id)
+		out.head(t, false, 300)
+		for _, e := range entries[i:] {
+			if e.owner() == id {
+				fmt.Fprintln(out)
+				out.change(t, e, 10)
+				patch(e)
+			}
+		}
+	}
+}
+
+// owner is the task an entry belongs to, if that is known.
+func (e Entry) owner() string {
+	if e.Task == "" && len(e.Maybe) == 1 {
+		return e.Maybe[0]
+	}
+	return e.Task
+}
+
+// change prints one record below its task.
+func (v view) change(t *Task, e Entry, n int) {
+	number, total := 0, 0
+	for _, each := range t.entries {
+		if each.Kind != "unrecorded" {
+			if total++; each.commit == e.commit {
+				number = total
+			}
+		}
+	}
+	about := e.commit[:8] + " · " + age(e.time)
+	if number == 0 {
+		symbol, code := mark("not recorded")
+		v.row("  "+symbol+" Not recorded", code, 18, about, dim)
+	} else {
+		title := ordinal(number, total)
+		v.row(title, bold, len(title)+2, about, dim)
+	}
+	v.groups(4, e, n)
+	if number > 0 && e.Agent != t.agent {
+		v.field(4, "By", e.Agent, "")
+	}
+}
+
+func ordinal(number, total int) string {
+	if total == 1 {
+		return "  Change"
+	}
+	return fmt.Sprintf("  Change %d of %d", number, total)
+}
+
+// groups prints each reason of a record once, above its files.
+func (v view) groups(indent int, e Entry, n int) {
+	var children []Child
+	for _, f := range e.Files {
+		children = append(children, Child{File: f})
+	}
+	for _, g := range grouped(children) {
+		v.field(indent, "What", g.files[0].What, "")
+		v.field(indent, "Why", g.files[0].Why, "")
+		v.files(indent, g.files, n)
 	}
 }
 
@@ -620,12 +726,12 @@ func (v view) record(e Entry, n int) {
 		if e.Task != "" {
 			lead += " · task " + e.Task
 		}
-		v.row("Record "+e.commit[:8], yellow, 17, lead, dim)
-		for _, g := range grouped(children) {
-			v.field(2, "What", g.files[0].What, bold)
-			v.field(2, "Why", g.files[0].Why, "")
-			v.files(2, g.files, n)
+		title := "Change " + e.commit[:8]
+		if e.Kind == "unrecorded" {
+			title = "? " + title
 		}
+		v.row(title, yellow, len(title)+2, lead, dim)
+		v.groups(2, e, n)
 		return
 	}
 	fmt.Fprintf(v, "%s %s, %s", e.commit[:8], age(e.time), who(e))

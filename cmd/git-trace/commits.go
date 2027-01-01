@@ -96,7 +96,7 @@ func (r repo) show(name string, out view) {
 	for _, t := range all {
 		if t.ID != "" && t.ID == name {
 			r.attach(all)
-			out.task(t, 1000)
+			out.task(t, 1000, true)
 			return
 		}
 	}
@@ -136,7 +136,7 @@ func (r repo) newest(all []*Task, out view) {
 		fmt.Fprintln(out)
 	}
 	r.attach(all)
-	out.task(last, 1000)
+	out.task(last, 1000, true)
 }
 
 // reasons prints what led to one git commit: each task, and under it each file change.
