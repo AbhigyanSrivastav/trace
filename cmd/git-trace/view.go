@@ -1,0 +1,286 @@
+package main
+
+import (
+	"bytes"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"strings"
+	"unicode"
+	"unicode/utf8"
+)
+
+// view is where output goes. In a terminal it is laid out for people. Anywhere else it is plain
+// and compact, because agents pay for every word they read.
+type view struct {
+	io.Writer
+	pretty, color bool
+	width, height int
+}
+
+const (
+	bold   = "1"
+	dim    = "2"
+	red    = "31"
+	green  = "32"
+	yellow = "33"
+	cyan   = "36"
+)
+
+// terminal describes standard output.
+func terminal() view {
+	out := view{Writer: os.Stdout}
+	for _, name := range []string{"CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", "CODEX_SANDBOX"} {
+		if os.Getenv(name) != "" {
+			return out // Some agents run commands in a terminal of their own.
+		}
+	}
+	var ok bool
+	if out.width, out.height, ok = terminalSize(os.Stdout); !ok || os.Getenv("TERM") == "dumb" {
+		return out
+	}
+	out.pretty = true
+	// Long lines are hard to read, and some terminals report no size.
+	if out.width = min(out.width, 100); out.width < 30 {
+		out.width = 80
+	}
+	if os.Getenv("NO_COLOR") == "" {
+		// This follows the user's color.ui setting.
+		b, err := exec.Command("git", "config", "--get-colorbool", "color.trace", "true").Output()
+		out.color = err != nil || strings.TrimSpace(string(b)) == "true"
+	}
+	return out
+}
+
+// page prints text, through the user's git pager if it does not fit on the screen.
+func (v view) page(text []byte) {
+	if v.height > 0 && bytes.Count(text, []byte("\n")) >= v.height {
+		pager, err := exec.Command("git", "var", "GIT_PAGER").Output()
+		if name := strings.TrimSpace(string(pager)); err == nil && name != "" && name != "cat" {
+			cmd := exec.Command("sh", "-c", name)
+			cmd.Stdin, cmd.Stdout, cmd.Stderr = bytes.NewReader(text), os.Stdout, os.Stderr
+			if os.Getenv("LESS") == "" {
+				cmd.Env = append(os.Environ(), "LESS=FRX") // As git does.
+			}
+			if cmd.Start() == nil {
+				cmd.Wait()
+				return
+			}
+		}
+	}
+	os.Stdout.Write(text)
+}
+
+func (v view) paint(code, s string) string {
+	if !v.color || code == "" || s == "" {
+		return s
+	}
+	return "\x1b[" + code + "m" + s + "\x1b[0m"
+}
+
+// row prints a label and, next to it, text that is wrapped within its own column.
+func (v view) row(label, labelCode string, indent int, text, code string) {
+	label = v.paint(labelCode, label) + strings.Repeat(" ", max(indent-utf8.RuneCountInString(label), 0))
+	for _, line := range wrap(clean(text), v.width-indent) {
+		fmt.Fprintln(v, strings.TrimRight(label+v.paint(code, line), " "))
+		label = strings.Repeat(" ", indent)
+	}
+}
+
+// shortcut: counts characters, not columns, so Chinese or Japanese text can run past the edge.
+func wrap(text string, width int) (lines []string) {
+	line := ""
+	for _, word := range strings.Fields(text) {
+		if line != "" && utf8.RuneCountInString(line)+1+utf8.RuneCountInString(word) > width {
+			lines, line = append(lines, line), ""
+		}
+		if line != "" {
+			line += " "
+		}
+		line += word
+	}
+	return append(lines, line)
+}
+
+// files prints up to n files with their line counts in columns.
+func (v view) files(indent int, files []File, n int) {
+	shown := files[:min(n, len(files))]
+	longest := 0
+	for _, f := range shown {
+		longest = max(longest, utf8.RuneCountInString(f.Path))
+	}
+	longest = max(min(longest, v.width-indent-14), 8)
+	margin := strings.Repeat(" ", indent)
+	for _, f := range shown {
+		path := []rune(clean(f.Path))
+		if len(path) > longest {
+			path = append([]rune("…"), path[len(path)-longest+1:]...)
+		}
+		line := margin + string(path) + strings.Repeat(" ", longest-len(path))
+		count := func(sign, n, code string) {
+			if n == "" || n == "0" || n == "-" {
+				line += strings.Repeat(" ", 7)
+				return
+			}
+			line += strings.Repeat(" ", max(7-len(sign+n), 1)) + v.paint(code, sign+n)
+		}
+		count("+", f.Added, green)
+		count("-", f.Removed, red)
+		if f.Added == "-" {
+			line = strings.TrimRight(line, " ") + "  binary"
+		}
+		fmt.Fprintln(v, strings.TrimRight(line, " "))
+	}
+	if more := len(files) - len(shown); more > 0 {
+		fmt.Fprintln(v, margin+v.paint(dim, fmt.Sprintf("and %d more", more)))
+	}
+}
+
+// clean drops control characters, so that recorded text cannot send commands to a terminal.
+func clean(s string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.IsSpace(r) {
+			return ' '
+		}
+		if unicode.IsControl(r) {
+			return -1
+		}
+		return r
+	}, s)
+}
+
+// group is a set of files that share a state, an author and a reason.
+type group struct {
+	state, agent string
+	files        []File
+}
+
+func grouped(children []Child) (out []group) {
+	index := map[[4]string]int{}
+	for _, c := range children {
+		key := [4]string{c.state, c.agent, c.What, c.Why}
+		i, ok := index[key]
+		if !ok {
+			i = len(out)
+			index[key] = i
+			out = append(out, group{state: c.state, agent: c.agent})
+		}
+		out[i].files = append(out[i].files, c.File)
+	}
+	return out
+}
+
+func mark(state string) (symbol, code string) {
+	switch {
+	case state == "done":
+		return "✓", green
+	case state == "not started":
+		return "○", dim
+	case strings.HasPrefix(state, "interrupted"):
+		return "!", red
+	case strings.HasPrefix(state, "done"):
+		return "◆", cyan
+	}
+	return "●", yellow
+}
+
+// group prints the reason once, with its files below it.
+func (v view) group(g group, agent string, n int) {
+	first := g.files[0]
+	if !v.pretty {
+		by := ""
+		if g.agent != "" {
+			by = " " + g.agent + ":"
+		}
+		if reason := first.reason(); reason != "" {
+			fmt.Fprintf(v, "  * [%s]%s %s\n    %s\n", g.state, by, reason, names(g.files, n))
+		} else {
+			fmt.Fprintf(v, "  * [%s]%s %s\n", g.state, by, names(g.files, n))
+		}
+		return
+	}
+	symbol, code := mark(g.state)
+	fmt.Fprintln(v)
+	if g.state == "done" {
+		v.row("  "+symbol, code, 4, first.What, "")
+	} else {
+		v.row("  "+symbol, code, 4, strings.ToUpper(g.state[:1])+g.state[1:], code)
+		if first.What != "" {
+			v.row("", "", 4, "Last recorded: "+first.What, dim)
+		}
+	}
+	if first.Why != "" {
+		v.row("", "", 4, first.Why, dim)
+	}
+	if g.agent != "" && g.agent != agent {
+		v.row("", "", 4, "by "+g.agent, dim)
+	}
+	v.files(6, g.files, n)
+}
+
+// task prints a task with up to n files for each reason.
+func (v view) task(t *Task, n int) {
+	long := 4000
+	if n < 30 {
+		long = 300 // An overview, and not someone about to continue the work.
+	}
+	v.head(t, true, long)
+	for _, g := range grouped(t.children()) {
+		v.group(g, t.agent, n)
+	}
+}
+
+// head prints what a task is, cutting its texts to long characters.
+func (v view) head(t *Task, plan bool, long int) {
+	prompt, intent, pending := clip(t.prompt, long), clip(t.plan, long), clip(t.pending, long)
+	if !v.pretty {
+		fmt.Fprintf(v, "- task %s [%s] %s, %s\n  request: %s\n", t.ID, t.state(), t.agent, age(t.active), prompt)
+		if plan && t.plan != "" {
+			fmt.Fprintf(v, "  plan: %s\n", intent)
+		}
+		if t.pending != "" {
+			fmt.Fprintf(v, "  pending: %s\n", pending)
+		}
+		return
+	}
+	symbol, code := mark(t.state())
+	v.row(symbol+" "+t.ID, code, 11, prompt, bold)
+	fmt.Fprintln(v, strings.Repeat(" ", 11)+v.paint(code, strings.TrimSuffix(t.state(), ", follow-up pending"))+v.paint(dim, " · "+clean(t.agent)+" · "+age(t.active)))
+	if plan && t.plan != "" {
+		v.row("  Plan", dim, 11, intent, "")
+	}
+	if t.pending != "" {
+		v.row("  Pending", dim, 11, pending, "")
+	}
+}
+
+// short prints a finished task on one line.
+func (v view) short(t *Task) {
+	if !v.pretty {
+		if t.ID == "" {
+			fmt.Fprintf(v, "- %s, %s: %s\n", who(t.entries[0]), age(t.active), names(t.entries[0].Files, 10))
+		} else {
+			fmt.Fprintf(v, "- task %s [%s] %s, %s: %s\n", t.ID, t.state(), t.agent, age(t.active), clip(t.prompt, 100))
+		}
+		return
+	}
+	lead, text := "✓ "+t.ID, t.prompt
+	if t.ID == "" {
+		lead, text = "? ------", "Unknown author: "+names(t.entries[0].Files, 3)
+	}
+	room := v.width - 11 - 13
+	fmt.Fprintf(v, "%s   %s%s\n", v.paint(map[bool]string{true: dim, false: green}[t.ID == ""], lead), v.paint(dim, fmt.Sprintf("%-13s", age(t.active))), clip(text, max(room-1, 10)))
+}
+
+// note prints a remark about something the reader may want to act on.
+func (v view) note(subject, text string) {
+	if v.pretty {
+		v.row("! ", yellow, 2, strings.ToUpper(subject[:1])+subject[1:]+": "+text, "")
+	} else {
+		fmt.Fprintf(v, "%s: %s\n", subject, text)
+	}
+}
+
+func (v view) title(s string) { fmt.Fprintln(v, v.paint(bold, s)) }
+func (v view) hint(s string)  { fmt.Fprintln(v, v.paint(dim, s)) }

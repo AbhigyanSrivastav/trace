@@ -6,12 +6,22 @@ When you move between Claude Code, Codex and your own editing, each one starts w
 
 ```console
 $ git trace status
-- task 7f3a01 [interrupted] claude-code, last active 2 days ago
-  prompt: Users stay logged in after logout
-  plan: Rotate refresh tokens, reject old ones
-  * src/auth.ts (+24 -3) [done] claude-code: Added refresh token rotation. Why: Prevent reuse of expired sessions
-  * src/token.ts [interrupted, not recorded]
-  * src/session.ts [not started]
+Unfinished
+
+! 7f3a01   Users stay logged in after logout
+           interrupted · claude-code · 2 days ago
+  Plan     Rotate refresh tokens, reject old ones
+
+  ✓ Added refresh token rotation
+    Prevent reuse of expired sessions
+      src/auth.ts       +24     -3
+      src/auth.test.ts  +41
+
+  ! Interrupted, not recorded
+      src/token.ts
+
+  ○ Not started
+      src/session.ts
 ```
 
 Then tell any agent: **"check my trace and start what's left"**.
@@ -54,7 +64,7 @@ Or use it yourself:
 | `git trace blame FILE` | Shows who last changed a file, what, why, and in which commit |
 | `git trace commit -m WHAT -m WHY` | Records your own changes |
 
-Git has no notion of a task, so Trace adds `start`, `resume` and `done`. Run `git trace help` for all options. Use `git trace help` rather than `git trace --help`, which Git turns into a search for a manual page.
+Git has no notion of a task, so Trace adds `start`, `resume` and `done`. Run `git trace help` for all options. In a terminal, output has colours and opens in your Git pager when it is long. Agents and scripts get a plain, shorter form. `NO_COLOR` and Git's `color.ui` turn colours off. Use `git trace help` rather than `git trace --help`, which Git turns into a search for a manual page.
 
 ## How it works
 

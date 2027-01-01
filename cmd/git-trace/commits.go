@@ -2,7 +2,6 @@ package main
 
 import (
 	"fmt"
-	"io"
 	"slices"
 	"strings"
 )
@@ -56,7 +55,7 @@ func (r repo) committed(path, blob string) string {
 		commit, diff, _ := strings.Cut(item, "\n")
 		for _, d := range raw(diff) {
 			if d[2] == blob {
-				return commit
+				return commit[:min(len(commit), 10)]
 			}
 		}
 	}
@@ -91,13 +90,13 @@ func (r repo) versions() map[string][]revision {
 }
 
 // show explains a task, a git commit or a record, whichever the name belongs to.
-func (r repo) show(name string, out io.Writer) {
+func (r repo) show(name string, out view) {
 	history := r.history()
 	all := tasks(history)
 	for _, t := range all {
 		if t.ID != "" && t.ID == name {
 			r.attach(all)
-			r.print(out, t, true)
+			out.task(t, 1000)
 			return
 		}
 	}
@@ -107,8 +106,9 @@ func (r repo) show(name string, out io.Writer) {
 	}
 	for _, e := range history {
 		if len(name) >= 4 && strings.HasPrefix(e.commit, name) {
-			r.line(out, e)
-			fmt.Fprintln(out, r.own("show", "--format=", "--no-ext-diff", "--no-renames", e.commit))
+			out.record(e, 1000)
+			fmt.Fprintln(out)
+			fmt.Fprintln(out, r.own("show", "--format=", out.colors(), "--no-ext-diff", "--no-renames", e.commit))
 			return
 		}
 	}
@@ -116,10 +116,11 @@ func (r repo) show(name string, out io.Writer) {
 }
 
 // reasons prints what led to one git commit: each task, and under it each file change.
-func (r repo) reasons(commit string, out io.Writer) {
+func (r repo) reasons(commit string, out view) {
 	title, err := r.run(false, "", "log", "-1", "--format=%h %s", "--end-of-options", commit)
 	check(err)
-	fmt.Fprintln(out, "commit "+title)
+	sha, subject, _ := strings.Cut(title, " ")
+	fmt.Fprintln(out, out.paint(yellow, "commit "+sha)+" "+out.paint(bold, clean(subject)))
 	diff, err := r.run(false, "", "diff-tree", "-r", "--root", "--no-commit-id", "--raw", "--no-abbrev", "--no-renames", "--end-of-options", commit)
 	check(err)
 	versions := r.versions()
@@ -153,26 +154,42 @@ func (r repo) reasons(commit string, out io.Writer) {
 			found[task] = append(found[task], e)
 		}
 	}
-	print := func(entries []Entry) {
+	print := func(entries []Entry, agent string) {
+		// Put the files of one record back together.
+		slices.SortStableFunc(entries, func(a, b Entry) int { return a.time.Compare(b.time) })
+		var children []Child
 		for _, e := range entries {
-			fmt.Fprintf(out, "  * %s %s, %s: %s\n", e.commit[:8], e.Files[0].name(), who(e), e.Files[0].reason())
+			state := "done"
+			if e.Kind == "unrecorded" {
+				state = "not recorded"
+			}
+			children = append(children, Child{e.Files[0], who(e), state})
+		}
+		for _, g := range grouped(children) {
+			out.group(g, agent, 1000)
 		}
 	}
 	for _, t := range tasks(r.history()) {
 		if t.ID == "" || found[t.ID] == nil {
 			continue
 		}
-		fmt.Fprintf(out, "task %s [%s] %s\n  prompt: %s\n", t.ID, t.state(), t.agent, clip(t.prompt, 300))
-		if t.plan != "" {
-			fmt.Fprintf(out, "  plan: %s\n", clip(t.plan, 300))
+		if out.pretty {
+			fmt.Fprintln(out)
 		}
-		print(found[t.ID])
+		out.head(t, true, 4000)
+		print(found[t.ID], t.agent)
 	}
 	if found[""] != nil {
-		fmt.Fprintln(out, "without a task")
-		print(found[""])
+		if out.pretty {
+			fmt.Fprintln(out)
+		}
+		out.title("without a task")
+		print(found[""], "")
 	}
 	if len(missing) > 0 {
-		fmt.Fprintln(out, "no recorded reason matches: "+list(missing, 10))
+		if out.pretty {
+			fmt.Fprintln(out)
+		}
+		out.note("no recorded reason matches", list(missing, 30))
 	}
 }

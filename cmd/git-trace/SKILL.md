@@ -11,7 +11,7 @@ allowed-tools: Bash(git trace *)
    Keep every requirement and name from the request, because the next agent sees only what you write here. It prints a task ID and unfinished tasks. For work on several files, add the paths you expect to change, so that the next agent sees which were not started.
 2. After each finished piece of work, before the next one:
    `git trace commit -m "what you changed" -m "why"`
-   It finds the changed files itself. Add paths only to give files different reasons, or when it asks.
+   Make one commit per logical change, as in git, and not one vague commit for everything. It finds the changed files itself. Add paths when several changes are waiting, to give each its own reason, or when it asks.
 3. With the last piece, close the task:
    `git trace commit --done -m "what" -m "why"`
    Add `--pending "..."` only if follow-up work remains. If nothing is left to record, use `git trace done`.

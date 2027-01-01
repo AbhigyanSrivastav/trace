@@ -2,7 +2,6 @@ package main
 
 import (
 	"fmt"
-	"io"
 	"os"
 	"slices"
 	"strings"
@@ -36,7 +35,7 @@ func (r repo) identity(agent string) (name, session string) {
 	return "someone", ""
 }
 
-func (r repo) start(o options, out io.Writer) {
+func (r repo) start(o options, out view) {
 	for i, f := range o.args {
 		o.args[i] = r.rel(f)
 	}
@@ -48,16 +47,30 @@ func (r repo) start(o options, out io.Writer) {
 	}
 	e.Agent, e.Session = r.identity(o.agent)
 	r.commit(e)
-	fmt.Fprintf(out, "task %s\n", e.Task)
+	if out.pretty {
+		out.row("● "+e.Task, yellow, 11, "Started: "+e.Prompt, "")
+	} else {
+		fmt.Fprintf(out, "task %s\n", e.Task)
+	}
 	for _, t := range slices.Backward(tasks(history)) {
 		if t.unfinished() {
-			fmt.Fprintf(out, "unfinished: %s, %s, %s. To continue it instead: git trace resume %s\n", t.ID, t.agent, clip(t.prompt, 100), t.ID)
+			out.note("unfinished", fmt.Sprintf("%s, %s, %s. To continue it instead: git trace resume %s", t.ID, t.agent, clip(t.prompt, 100), t.ID))
 		}
 	}
+	// Files that were last changed together, for the same reason, share a line.
+	var lines []string
+	files := map[string][]string{}
 	for _, f := range o.args {
 		if last, i := latest(history, f); i >= 0 {
-			fmt.Fprintf(out, "%s: %s, %s. %s\n", f, who(last), age(last.time), last.Files[i].reason())
+			line := fmt.Sprintf("%s, %s. %s", who(last), age(last.time), last.Files[i].reason())
+			if files[line] == nil {
+				lines = append(lines, line)
+			}
+			files[line] = append(files[line], f)
 		}
+	}
+	for _, line := range lines {
+		out.note(list(files[line], 10), line)
 	}
 }
 
@@ -74,7 +87,7 @@ func (e Entry) index(path string) int {
 	return slices.IndexFunc(e.Files, func(f File) bool { return f.Path == path })
 }
 
-func (r repo) resume(o options, out io.Writer) {
+func (r repo) resume(o options, out view) {
 	var t *Task
 	if all := tasks(r.history()); o.task != "" {
 		t = find(all, o.task)
@@ -91,15 +104,18 @@ func (r repo) resume(o options, out io.Writer) {
 	e := Entry{Kind: "resume", Task: t.ID}
 	e.Agent, e.Session = r.identity(o.agent)
 	if t.open && time.Since(t.active) < idle && (e.Session == "" || e.Session != t.session) {
-		fmt.Fprintf(out, "Note: %s was active on this %s.\n", t.agent, age(t.active))
+		out.note("note", fmt.Sprintf("%s was active on this %s.", t.agent, age(t.active)))
 	}
 	if !t.open {
-		fmt.Fprintf(out, "Note: %s finished this %s. Nothing in it is left to do, except what is listed as pending.\n", t.agent, age(t.active))
+		out.note("note", fmt.Sprintf("%s finished this %s. Nothing in it is left to do, except what is listed as pending.", t.agent, age(t.active)))
 	}
 	r.sweep(r.history())
-	r.print(out, find(tasks(r.history()), t.ID), true)
+	out.task(find(tasks(r.history()), t.ID), 30)
 	r.commit(e)
-	fmt.Fprintln(out, "Check the files before you continue, the records can be behind them.")
+	if out.pretty {
+		fmt.Fprintln(out)
+	}
+	out.hint("Check the files before you continue, the records can be behind them.")
 }
 
 func find(all []*Task, id string) *Task {
@@ -156,7 +172,7 @@ func (r repo) pick(all []*Task, t *Task) (paths, skipped []string) {
 	return paths, skipped
 }
 
-func (r repo) record(o options, out io.Writer) {
+func (r repo) record(o options, out view) {
 	all := tasks(r.history())
 	t := r.mine(all, o)
 	e := Entry{Kind: "record", Pending: o.pending}
@@ -188,6 +204,13 @@ func (r repo) record(o options, out io.Writer) {
 			specs.WriteString(":(top,literal)" + p + "\x00")
 		}
 		_, err := r.run(true, specs.String(), "add", "-A", "--pathspec-from-file=-", "--pathspec-file-nul")
+		if err != nil && strings.Contains(err.Error(), "did not match any files") {
+			for _, p := range paths {
+				if _, err := r.run(true, "", "add", "-An", "--", ":(top,literal)"+p); err != nil {
+					fail("no file %s. Nothing was recorded", p)
+				}
+			}
+		}
 		check(err)
 		for _, f := range r.staged() {
 			f.What, f.Why = file.What, file.Why
@@ -209,32 +232,41 @@ func (r repo) record(o options, out io.Writer) {
 		e.Kind = "done"
 	}
 	r.commit(e)
-	fmt.Fprintf(out, "[task %s] %s\n %s\n", e.Task, clip(file.What, 72), names(e.Files))
+	if out.pretty {
+		out.row("✓ "+e.Task, green, 11, file.What, bold)
+		out.files(11, e.Files, 10)
+	} else {
+		fmt.Fprintf(out, "[task %s] %s\n %s\n", e.Task, clip(file.What, 72), names(e.Files, 10))
+	}
 	if len(skipped) > 0 {
-		fmt.Fprintf(out, "left out, because another task is open: %s. Name them if they are yours.\n", list(skipped, 10))
+		out.note("left out, because another task is open", list(skipped, 10)+". Name them if they are yours.")
 	} else if rest := r.changed(); len(rest) > 0 {
-		fmt.Fprintf(out, "changed but not recorded: %s\n", list(rest, 10))
+		out.note("changed but not recorded", list(rest, 10))
 	}
 	if e.Kind == "done" && t != nil {
 		r.unexplained(t.ID, out)
 	}
 }
 
-func (r repo) done(o options, out io.Writer) {
+func (r repo) done(o options, out view) {
 	t := r.mine(tasks(r.history()), o)
 	if t == nil {
 		fail("you have no open task. Add --task ID to close someone else's")
 	}
 	r.commit(Entry{Kind: "done", Task: t.ID, Agent: t.agent, Session: t.session, Pending: o.pending})
-	fmt.Fprintf(out, "[task %s] done\n", t.ID)
+	if out.pretty {
+		out.row("✓ "+t.ID, green, 11, "Closed: "+t.prompt, "")
+	} else {
+		fmt.Fprintf(out, "[task %s] done\n", t.ID)
+	}
 	if rest := r.changed(); len(rest) > 0 {
-		fmt.Fprintf(out, "changed but not recorded: %s\n", list(rest, 10))
+		out.note("changed but not recorded", list(rest, 10))
 	}
 	r.unexplained(t.ID, out)
 }
 
 // unexplained names files that were found changed after an interruption and that nobody has explained since.
-func (r repo) unexplained(id string, out io.Writer) {
+func (r repo) unexplained(id string, out view) {
 	var files []string
 	for _, c := range find(tasks(r.history()), id).children() {
 		if c.state != "done" {
@@ -242,7 +274,7 @@ func (r repo) unexplained(id string, out io.Writer) {
 		}
 	}
 	if len(files) > 0 {
-		fmt.Fprintf(out, "without a reason: %s. To add one: git trace commit --task %s -m WHAT -m WHY FILE...\n", list(files, 10), id)
+		out.note("without a reason", fmt.Sprintf("%s. To add one: git trace commit --task %s -m WHAT -m WHY FILE...", list(files, 10), id))
 	}
 }
 
@@ -278,38 +310,79 @@ func (r repo) changed(specs ...string) (files []string) {
 	return files
 }
 
-// status prints unfinished tasks in full, then finished work in short.
-func (r repo) status(everything bool, out io.Writer) {
+// status prints what needs attention first: open tasks, changes nobody recorded, follow-ups. Finished work is short.
+func (r repo) status(everything bool, out view) {
 	all := tasks(r.history())
 	unknown := r.attach(all)
-	// A task that ended without changing anything is only noise.
-	all = slices.DeleteFunc(all, func(t *Task) bool { return !t.open && t.pending == "" && len(t.entries) == 0 })
 	slices.Reverse(all)
-	if len(all) == 0 {
-		fmt.Fprintln(out, "No recorded work yet.")
-	}
-	shown, hidden := 0, 0
+	var open, later, finished []*Task
 	for _, t := range all {
-		if t.unfinished() {
-			r.print(out, t, true)
+		switch {
+		case t.open && t.ID != "":
+			open = append(open, t)
+		case t.pending != "":
+			later = append(later, t)
+		case len(t.entries) > 0: // A task that ended without changing anything is only noise.
+			finished = append(finished, t)
 		}
 	}
-	for _, t := range all {
-		if t.unfinished() {
-			continue
+	sections := 0
+	section := func(title string) {
+		if out.pretty {
+			if sections++; sections > 1 {
+				fmt.Fprintln(out)
+			}
+			out.title(title)
+			fmt.Fprintln(out)
 		}
-		if shown == 5 && !everything {
-			hidden++
-			continue
-		}
-		shown++
-		r.print(out, t, false)
 	}
-	if hidden > 0 {
-		fmt.Fprintf(out, "%d older: git trace status --all\n", hidden)
+	if len(open) > 0 {
+		section("Unfinished")
+	}
+	for i, t := range open {
+		if out.pretty && i > 0 {
+			fmt.Fprintln(out)
+		}
+		out.task(t, 8)
 	}
 	if len(unknown) > 0 {
-		fmt.Fprintf(out, "changed but not recorded, author unknown: %s\n", list(unknown, 10))
+		if section("Changed, but not recorded"); out.pretty {
+			var files []File
+			for _, path := range unknown {
+				files = append(files, File{Path: path})
+			}
+			out.files(2, files, 10)
+		} else {
+			fmt.Fprintf(out, "changed but not recorded, author unknown: %s\n", list(unknown, 10))
+		}
+	}
+	if len(later) > 0 {
+		section("Left for later")
+	}
+	for i, t := range later {
+		if out.pretty && i > 0 {
+			fmt.Fprintln(out)
+		}
+		out.head(t, false, 300)
+	}
+	if len(finished) > 0 {
+		section("Finished")
+	}
+	for i, t := range finished {
+		if i == 5 && !everything {
+			out.hint(fmt.Sprintf("%d older: git trace status --all", len(finished)-i))
+			break
+		}
+		out.short(t)
+	}
+	if len(open)+len(unknown)+len(later)+len(finished) == 0 {
+		fmt.Fprintln(out, "No recorded work yet.")
+	} else if out.pretty {
+		fmt.Fprintln(out)
+		if len(open)+len(later) > 0 {
+			out.row("git trace resume TASK", dim, 23, "continue a task", dim)
+		}
+		out.row("git trace show TASK", dim, 23, "see its files and reasons", dim)
 	}
 }
 
@@ -368,57 +441,45 @@ func (t Task) children() (out []Child) {
 	return out
 }
 
-func (r repo) print(out io.Writer, t *Task, full bool) {
-	if t.ID == "" {
-		fmt.Fprintf(out, "- %s, %s: %s\n", who(t.entries[0]), age(t.active), names(t.entries[0].Files))
-		return
-	}
-	fmt.Fprintf(out, "- task %s [%s] %s, last active %s\n  prompt: %s\n", t.ID, t.state(), t.agent, age(t.active), clip(t.prompt, 300))
-	if !full {
-		return
-	}
-	if t.plan != "" {
-		fmt.Fprintf(out, "  plan: %s\n", clip(t.plan, 300))
-	}
-	if t.pending != "" {
-		fmt.Fprintf(out, "  pending: %s\n", clip(t.pending, 300))
-	}
-	children := t.children()
-	for _, c := range children[:min(len(children), 30)] {
-		by := ""
-		if c.agent != "" {
-			by = " " + c.agent + ":"
-		}
-		fmt.Fprintf(out, "  * %s [%s]%s %s\n", c.name(), c.state, by, c.reason())
-	}
-	if n := len(children) - 30; n > 0 {
-		fmt.Fprintf(out, "  and %d more files\n", n)
-	}
-}
-
-func (r repo) blame(path string, out io.Writer) {
+func (r repo) blame(path string, out view) {
 	history := r.history()
 	rel, n, commit := r.rel(path), 0, ""
 	all := tasks(history)
 	field := func(name, value string) {
-		if value != "" {
+		switch {
+		case value == "":
+		case !out.pretty:
 			fmt.Fprintf(out, "%s: %s\n", name, value)
+		default:
+			out.row("  "+strings.ToUpper(name[:1])+name[1:], dim, 12, value, map[string]string{"what": bold}[name])
 		}
 	}
+	if out.pretty {
+		out.title(clean(rel))
+	}
 	if len(r.changed(":(top,literal)"+rel)) > 0 {
-		fmt.Fprintf(out, "%s has newer changes that are not recorded. git trace diff %s shows them.\n\n", rel, rel)
+		fmt.Fprintln(out, out.paint(yellow, fmt.Sprintf("%s has newer changes that are not recorded. git trace diff %s shows them.", rel, rel)))
+		if !out.pretty {
+			fmt.Fprintln(out)
+		}
 	}
 	for _, e := range slices.Backward(history) {
 		i := e.index(rel)
 		if i < 0 || n == 3 {
 			continue
 		}
-		if n > 0 {
+		if n > 0 || out.pretty {
 			fmt.Fprintln(out)
 		}
-		field("file", rel)
-		field("agent", who(e))
-		field("session", e.Session[:min(len(e.Session), 8)])
+		if out.pretty {
+			fmt.Fprintln(out, out.paint(yellow, e.commit[:8])+"  "+out.paint(dim, clean(who(e))+" · "+age(e.time)))
+		} else {
+			field("file", rel)
+			field("agent", who(e))
+			field("changed", age(e.time))
+		}
+		field("what", e.Files[i].What)
+		field("why", e.Files[i].Why)
 		// A version that was never committed itself is part of the commit that came after it.
 		if c := r.committed(rel, r.blob(e.commit, rel)); c != "" {
 			commit = c
@@ -429,7 +490,6 @@ func (r repo) blame(path string, out io.Writer) {
 			field("status", "committed in "+commit)
 		}
 		n++
-		field("changed", age(e.time))
 		switch f := e.Files[i]; f.Added {
 		case "":
 			field("lines", "nothing new since the entry before it")
@@ -438,8 +498,7 @@ func (r repo) blame(path string, out io.Writer) {
 		default:
 			field("lines", "+"+f.Added+" -"+f.Removed)
 		}
-		field("what", e.Files[i].What)
-		field("why", e.Files[i].Why)
+		field("session", e.Session[:min(len(e.Session), 8)])
 		if j := slices.IndexFunc(all, func(t *Task) bool { return e.Task != "" && t.ID == e.Task }); j >= 0 {
 			t, with := all[j], []string{}
 			for _, other := range t.entries {
@@ -467,7 +526,7 @@ func (e Entry) touches(rels []string) bool {
 	})
 }
 
-func (r repo) log(o options, out io.Writer) {
+func (r repo) log(o options, out view) {
 	var rels, specs []string
 	for _, p := range o.args {
 		rel := r.rel(p)
@@ -481,9 +540,12 @@ func (r repo) log(o options, out io.Writer) {
 		if n++; n > o.count {
 			break
 		}
-		r.line(out, e)
+		if out.pretty && n > 1 {
+			fmt.Fprintln(out)
+		}
+		out.record(e, 10)
 		if o.patch {
-			fmt.Fprintln(out, r.own(append([]string{"show", "--format=", "--no-ext-diff", "--no-renames", e.commit, "--"}, specs...)...))
+			fmt.Fprintln(out, r.own(append([]string{"show", "--format=", out.colors(), "--no-ext-diff", "--no-renames", e.commit, "--"}, specs...)...))
 		}
 	}
 	if n == 0 {
@@ -491,42 +553,62 @@ func (r repo) log(o options, out io.Writer) {
 	}
 }
 
-// line prints one record: where it is, who made it, and the reason once per group of files.
-func (r repo) line(out io.Writer, e Entry) {
-	fmt.Fprintf(out, "%s %s, %s", e.commit[:8], age(e.time), who(e))
-	if e.Task != "" {
-		fmt.Fprintf(out, " [task %s]", e.Task)
-	}
-	fmt.Fprintln(out)
-	var order []string
-	groups := map[string][]File{}
+// record prints one entry, with each reason once above its files.
+func (v view) record(e Entry, n int) {
+	var children []Child
 	for _, f := range e.Files {
-		if groups[f.reason()] == nil {
-			order = append(order, f.reason())
-		}
-		groups[f.reason()] = append(groups[f.reason()], f)
+		children = append(children, Child{File: f})
 	}
-	for _, reason := range order {
-		if reason != "" {
-			fmt.Fprintln(out, "    "+reason)
+	if v.pretty {
+		lead := clean(who(e)) + " · " + age(e.time)
+		if e.Task != "" {
+			lead += " · task " + e.Task
 		}
-		fmt.Fprintln(out, "    "+names(groups[reason]))
+		fmt.Fprintln(v, v.paint(yellow, e.commit[:8])+"  "+v.paint(dim, lead))
+		for _, g := range grouped(children) {
+			if f := g.files[0]; f.What != "" {
+				v.row("", "", 2, f.What, bold)
+				if f.Why != "" {
+					v.row("", "", 2, f.Why, "")
+				}
+			}
+			v.files(4, g.files, n)
+		}
+		return
+	}
+	fmt.Fprintf(v, "%s %s, %s", e.commit[:8], age(e.time), who(e))
+	if e.Task != "" {
+		fmt.Fprintf(v, " [task %s]", e.Task)
+	}
+	fmt.Fprintln(v)
+	for _, g := range grouped(children) {
+		if reason := g.files[0].reason(); reason != "" {
+			fmt.Fprintln(v, "    "+reason)
+		}
+		fmt.Fprintln(v, "    "+names(g.files, n))
 	}
 }
 
+func (v view) colors() string {
+	if v.color {
+		return "--color=always"
+	}
+	return "--color=never"
+}
+
 // diff shows changes that are not recorded yet.
-func (r repo) diff(paths []string, out io.Writer) {
+func (r repo) diff(paths []string, out view) {
 	specs := []string{}
 	for _, p := range paths {
 		specs = append(specs, ":(top,literal)"+r.rel(p))
 	}
-	if diff := r.own(append([]string{"diff", "--no-ext-diff", "--no-renames", "--"}, specs...)...); diff != "" {
+	if diff := r.own(append([]string{"diff", out.colors(), "--no-ext-diff", "--no-renames", "--"}, specs...)...); diff != "" {
 		fmt.Fprintln(out, diff)
 	}
 	args := append([]string{"ls-files", "--others", "--exclude-standard", "--full-name", "--"}, specs...)
 	for _, f := range strings.Split(r.own(args...), "\n") {
 		if f != "" {
-			fmt.Fprintln(out, "new file: "+f)
+			fmt.Fprintln(out, out.paint(green, "new file: "+f))
 		}
 	}
 }
@@ -557,12 +639,12 @@ func (f File) name() string {
 	return f.Path + " (+" + f.Added + " -" + f.Removed + ")"
 }
 
-func names(files []File) string {
+func names(files []File, n int) string {
 	var out []string
 	for _, f := range files {
 		out = append(out, f.name())
 	}
-	return list(out, 10)
+	return list(out, n)
 }
 
 func list(items []string, n int) string {
@@ -573,7 +655,7 @@ func list(items []string, n int) string {
 }
 
 func clip(s string, n int) string {
-	s = strings.Join(strings.Fields(s), " ")
+	s = clean(strings.Join(strings.Fields(s), " "))
 	if r := []rune(s); len(r) > n {
 		return string(r[:n]) + "…"
 	}
@@ -583,6 +665,8 @@ func clip(s string, n int) string {
 func age(t time.Time) string {
 	d := time.Since(t)
 	switch {
+	case d < time.Minute:
+		return "just now"
 	case d < time.Hour:
 		return fmt.Sprintf("%dm ago", int(d.Minutes()))
 	case d < 48*time.Hour:

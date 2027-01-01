@@ -82,7 +82,7 @@ func (f fixture) trace(args ...string) string {
 			f.Fatalf("git trace %q: %v\n%s", args, err, out.String())
 		}
 	}()
-	run(args, &out)
+	run(args, view{Writer: &out})
 	return out.String()
 }
 func (f fixture) start(args ...string) (id, out string) {
@@ -116,7 +116,7 @@ func (f fixture) fails(want string, args ...string) {
 		}
 		f.has(string(err), want)
 	}()
-	run(args, &bytes.Buffer{})
+	run(args, view{Writer: &bytes.Buffer{}})
 }
 
 func TestFinishedWork(t *testing.T) {
@@ -137,8 +137,7 @@ func TestFinishedWork(t *testing.T) {
 	f.has(out, "old.txt (+0 -1), src/with space é.txt (+10000 -0)")
 	f.lacks(out, "not recorded", "without a reason")
 
-	f.has(f.trace("blame", "auth.ts"), "file: src/auth.ts", "agent: claude-code", "session: a82f31c0", "status: uncommitted", "lines: +2 -0",
-		"what: Rotate tokens\nwhy: Stop reuse", "related: old.txt, src/with space é.txt", "secure the login", "pending: integration tests")
+	f.has(f.trace("blame", "auth.ts"), "file: src/auth.ts", "agent: claude-code", "what: Rotate tokens\nwhy: Stop reuse", "session: a82f31c0", "status: uncommitted", "lines: +2 -0", "related: old.txt, src/with space é.txt", "secure the login", "pending: integration tests")
 	f.has(f.trace("blame", "../old.txt"), "lines: +0 -1", "why: Unused")
 	out = f.trace("log", "-p", "auth.ts")
 	f.has(out, "Rotate tokens. Why: Stop reuse", "+b", "[task "+id+"]")
@@ -148,15 +147,15 @@ func TestFinishedWork(t *testing.T) {
 	}
 	record := strings.Fields(f.trace("log", "auth.ts"))[0]
 	f.has(f.trace("show", record), "Rotate tokens", "+b")
-	f.has(f.trace("show", id), "secure the login", "src/auth.ts (+2 -0) [done]")
+	f.has(f.trace("show", id), "secure the login", "plan: rotate tokens", "[done] claude-code: Rotate tokens. Why: Stop reuse\n    src/auth.ts (+2 -0)")
 	t.Chdir(f.dir)
-	f.has(f.trace("status"), "[done, follow-up pending]", "plan: rotate tokens", "pending: integration tests", "src/auth.ts (+2 -0) [done] claude-code: Rotate tokens. Why: Stop reuse")
+	f.has(f.trace("status"), "[done, follow-up pending]", "secure the login", "pending: integration tests")
 
 	f.as("codex", "codex-1")
 	next, out := f.start("next", "src/auth.ts", "new.go")
-	f.has(out, "unfinished: "+id+", claude-code", "git trace resume "+id, "src/auth.ts: claude-code, 0m ago. Rotate tokens")
+	f.has(out, "unfinished: "+id+", claude-code", "git trace resume "+id, "src/auth.ts: claude-code, just now. Rotate tokens")
 	f.lacks(out, "new.go")
-	f.has(f.trace("resume", id), "claude-code finished this 0m ago")
+	f.has(f.trace("resume", id), "claude-code finished this just now")
 	f.trace("done")
 	out = f.trace("status")
 	f.has(out, "task "+id+" [done] codex")
@@ -195,15 +194,16 @@ func TestErrorsAndHelp(t *testing.T) {
 	f.has(f.trace("commit", "-h"), "git trace commit")
 	f.has(f.trace("--version"), "git-trace ")
 	f.fails("not a trace command", "push")
-	f.fails("flag provided but not defined", "log", "--graph")
-	f.fails("commit needs -m", "commit")
-	f.fails("start needs -m", "start")
+	f.fails("unknown option --graph", "log", "--graph")
+	f.fails("missing value after -m", "commit", "-m")
+	f.fails("commit needs a message", "commit")
+	f.fails("start needs the request", "start")
 	f.trace("start", "-m", "x")
 	f.fails("nothing to record", "commit", "-m", "x")
 	f.fails("no task nope", "commit", "--task", "nope", "-m", "x")
 	f.fails("not a git commit, a record or a task", "show", "nope")
 	f.fails("outside this repository", "blame", filepath.Join(f.dir, "..", "x"))
-	f.fails("typo.txt", "commit", "-m", "x", "typo.txt")
+	f.fails("no file typo.txt. Nothing was recorded", "commit", "-m", "x", "typo.txt")
 	f.lacks(f.trace("log"), "typo")
 	t.Chdir(t.TempDir())
 	f.fails("not inside a git repository", "status")
@@ -222,7 +222,7 @@ func TestReasonsBehindCommits(t *testing.T) {
 	f.commit("one", "a.txt")
 	out := f.trace("show")
 	// The draft was never committed by itself, but it is part of this commit.
-	f.has(out, "commit "+f.head()+" one", "task "+a+" [done] claude-code", "prompt: first prompt", "plan: the plan", "Draft. Why: Get going", "Second line. Why: Was missing")
+	f.has(out, "commit "+f.head()+" one", "task "+a+" [done] claude-code", "request: first prompt", "plan: the plan", "Draft. Why: Get going", "Second line. Why: Was missing")
 	f.lacks(out, "b.txt", "no recorded reason")
 	f.has(f.trace("blame", "a.txt"), "status: committed in "+f.head())
 	f.has(f.trace("blame", "b.txt"), "status: uncommitted")
@@ -255,12 +255,12 @@ func TestInterruptedWorkIsResumed(t *testing.T) {
 	f.write("lexer.go", "lexer\n")
 	f.trace("commit", "-m", "New lexer", "-m", "First half of the split", "--pending", "parser, tests")
 	f.write("parser.go", "half\n")
-	f.has(f.trace("status"), "task "+id+" [open] claude-code", "pending: parser, tests", "lexer.go (+1 -0) [done]",
-		"parser.go [in progress, not recorded]", "parser_test.go [not started]")
+	f.has(f.trace("status"), "task "+id+" [open] claude-code", "pending: parser, tests", "[done] claude-code: New lexer. Why: First half of the split\n    lexer.go (+1 -0)",
+		"[in progress, not recorded] parser.go", "[not started] parser_test.go")
 
 	f.as("codex", "second")
 	out := f.trace("resume")
-	f.has(out, "claude-code was active on this", "pending: parser, tests", "New lexer. Why: First half", "parser.go (+1 -0) [in progress, not recorded]")
+	f.has(out, "claude-code was active on this", "pending: parser, tests", "New lexer. Why: First half", "[in progress, not recorded] parser.go (+1 -0)")
 	f.write("parser.go", "half\nrest\n")
 	f.has(f.trace("diff", "parser.go"), "+rest")
 	// The first session turns out to be alive.
@@ -274,7 +274,7 @@ func TestInterruptedWorkIsResumed(t *testing.T) {
 	f.has(older, "not recorded, probably from task "+id)
 	f.lacks(older, "why:")
 	f.has(f.trace("blame", "lexer.go"), "agent: claude-code", "session: first")
-	f.has(f.trace("show", id), "First half", "parser.go (+1 -0) [done] codex: Second half. Why: Claude was cut off", "[done]")
+	f.has(f.trace("show", id), "First half", "[done] codex: Second half. Why: Claude was cut off\n    parser.go (+1 -0)")
 	f.lacks(f.trace("show", id), "not started")
 }
 
@@ -320,7 +320,7 @@ func TestParallelTasksInOneSession(t *testing.T) {
 	f.write("b.txt", "b\n")
 	f.write("c.txt", "c\n")
 	out = f.trace("status")
-	f.has(out, a+" [open]", b+" [open]", "a.txt [in progress", "b.txt [in progress", "author unknown: c.txt")
+	f.has(out, a+" [open]", b+" [open]", "[in progress, not recorded] a.txt", "[in progress, not recorded] b.txt", "author unknown: c.txt")
 	f.fails("several open tasks, add --task with one of: "+a, "commit", "-m", "A")
 	// Without paths, only planned files are safe to credit while another task is open.
 	out = f.trace("commit", "--task", a, "--done", "-m", "A", "-m", "Asked")
@@ -367,6 +367,42 @@ func TestRepoVariants(t *testing.T) {
 		f.has(f.trace("show"), "B", "b.txt", "no recorded reason matches: a.txt")
 		f.lacks(f.trace("status"), "not recorded")
 	}
+}
+
+// In a terminal, everything fits the width, each reason is printed once, and recorded text cannot control the terminal.
+func TestTerminal(t *testing.T) {
+	f := newFixture(t)
+	f.as("claude-code", "1")
+	long := strings.Repeat("a long request with many words ", 20) + "\x1b[2J"
+	id, _ := f.start(long, "-m", long, "--pending", long, "later.txt")
+	for i := range 12 {
+		f.write(fmt.Sprintf("some/deeply/nested/folder/with/a/long/name/file%d.txt", i), "x\n")
+	}
+	f.trace("commit", "-m", "One reason", "-m", long)
+	f.write("half.txt", "x\n")
+	for _, width := range []int{40, 100} {
+		for _, args := range [][]string{{"status"}, {"log"}, {"show", id}, {"blame", "some/deeply/nested/folder/with/a/long/name/file1.txt"}, {"resume", id}} {
+			var text bytes.Buffer
+			run(args, view{Writer: &text, pretty: true, width: width})
+			out := text.String()
+			f.lacks(out, "\x1b")
+			if args[0] != "blame" {
+				f.has(out, "One reason")
+			}
+			if strings.Count(out, "One reason") > 1 {
+				t.Fatalf("repeated reason:\n%s", out)
+			}
+			for _, line := range strings.Split(out, "\n") {
+				if n := len([]rune(line)); n > width && strings.Contains(strings.TrimSpace(line), " ") && args[0] == "status" {
+					t.Fatalf("%v: %d characters in %d columns: %q", args, n, width, line)
+				}
+			}
+		}
+	}
+	f.has(f.trace("log"), "and 2 more")
+	var text bytes.Buffer
+	run([]string{"status"}, view{Writer: &text, pretty: true, color: true, width: 80})
+	f.has(text.String(), "\x1b[32m  ✓\x1b[0m", "Not started", "In progress, not recorded", "and 4 more")
 }
 
 func TestInstall(t *testing.T) {

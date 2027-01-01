@@ -4,7 +4,6 @@ import (
 	"bytes"
 	_ "embed"
 	"fmt"
-	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -24,11 +23,21 @@ func skillFiles() []string {
 	}
 }
 
+// short writes the home folder as ~.
+func short(path string) string {
+	if home, err := os.UserHomeDir(); err == nil {
+		if rest, ok := strings.CutPrefix(path, home+string(filepath.Separator)); ok {
+			return "~" + string(filepath.Separator) + rest
+		}
+	}
+	return path
+}
+
 func ours(skill []byte) bool {
 	return bytes.Contains(skill, []byte("name: trace\n")) && bytes.Contains(skill, []byte("git trace"))
 }
 
-func install(out io.Writer) {
+func install(out view) {
 	for _, path := range skillFiles() {
 		if b, err := os.ReadFile(path); err == nil && !ours(b) {
 			fail("%s is a different skill. Rename it and run this again", path)
@@ -37,23 +46,23 @@ func install(out io.Writer) {
 	for _, path := range skillFiles() {
 		check(os.MkdirAll(filepath.Dir(path), 0755))
 		check(os.WriteFile(path, skill, 0644))
-		fmt.Fprintln(out, "installed "+path)
+		fmt.Fprintf(out, "%s %s %s\n", out.paint(green, "✓"), "Skill installed in", short(path))
 	}
 	if _, err := exec.LookPath("git-trace"); err != nil {
 		self, err := os.Executable()
 		check(err)
-		fmt.Fprintf(out, "Git cannot find git-trace yet. Add %s to your PATH.\n", filepath.Dir(self))
+		out.row("! ", yellow, 2, fmt.Sprintf("Git cannot find git-trace yet. Add %s to your PATH.", short(filepath.Dir(self))), "")
 		return
 	}
-	fmt.Fprintln(out, "Ready. Open any git repository with Claude Code or Codex and work as usual.")
+	out.row("", "", 0, "Ready. Work with Claude Code or Codex in any git repository as usual, then run git trace status there.", "")
 }
 
-func uninstall(out io.Writer) {
+func uninstall(out view) {
 	for _, path := range skillFiles() {
 		if b, err := os.ReadFile(path); err == nil && ours(b) {
 			check(os.Remove(path))
 			os.Remove(filepath.Dir(path)) // Fails harmlessly if the user added files.
-			fmt.Fprintln(out, "removed "+path)
+			fmt.Fprintln(out, "Removed "+short(path))
 		}
 	}
 	self, err := os.Executable()
@@ -61,9 +70,9 @@ func uninstall(out io.Writer) {
 	if strings.HasPrefix(filepath.Base(self), "git-trace") {
 		// Windows does not let a running program delete itself.
 		if err := os.Remove(self); err != nil {
-			fmt.Fprintln(out, "delete this file to finish: "+self)
+			fmt.Fprintln(out, "Delete this file to finish: "+self)
 		} else {
-			fmt.Fprintln(out, "removed "+self)
+			fmt.Fprintln(out, "Removed "+short(self))
 		}
 	}
 	fmt.Fprintln(out, "Recorded history stays in the .trace folder of each repository.")

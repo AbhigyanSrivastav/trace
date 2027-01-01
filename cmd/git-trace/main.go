@@ -2,6 +2,7 @@
 package main
 
 import (
+	"bytes"
 	"errors"
 	"flag"
 	"fmt"
@@ -12,33 +13,36 @@ import (
 	"strings"
 )
 
-const help = `git trace records who changed what, for which request, and why, including work that is
-not committed. Coding agents and people use the same commands.
+const help = `Git remembers what changed. Trace remembers who asked for it, why, and what is
+left to do. Agents and people use the same commands.
 
-Look:
-  git trace status [--all]        unfinished tasks and changes nobody recorded
-  git trace log [-n N] [-p] [PATH...]
-                                  recorded changes, newest first (-p adds diffs)
-  git trace show [COMMIT | RECORD | TASK]
-                                  the reasons behind a git commit, one record, or one task
-  git trace diff [PATH...]        changes that are not recorded yet
-  git trace blame FILE            who last changed a file, what, why, and in which commit
+Look
+  git trace status             What is unfinished, and what nobody recorded
+  git trace log [PATH...]      Recorded changes, newest first. -p adds the diffs
+  git trace show [COMMIT]      Why a git commit was made. Also takes a task ID
+  git trace diff [PATH...]     Changes that are not recorded yet
+  git trace blame FILE         Who last changed a file, what, and why
 
-Record:
-  git trace commit -m WHAT [-m WHY] [--done] [--pending TEXT] [PATH...]
-                                  record all changes, or only those in PATH
-  git trace start -m REQUEST [-m PLAN] [--pending TEXT] [PATH...]
-                                  start a task, optionally naming files you expect to change
-  git trace resume [TASK]         continue a task, by default the latest unfinished one
-  git trace done [--pending TEXT] close the task
+Record
+  git trace commit -m WHAT -m WHY [PATH...]
+                               Record your changes, or only those in PATH
+  git trace start -m REQUEST [-m PLAN] [PATH...]
+                               Open a task, and name files you expect to change
+  git trace resume [TASK]      Continue the latest unfinished task, or this one
+  git trace done               Close your task
 
-Set up:
-  git trace install               teach Claude Code and Codex to use Trace
-  git trace uninstall             remove that again, and this program
+Set up
+  git trace install            Teach Claude Code and Codex to use Trace
+  git trace uninstall          Remove that again, and this program
   git trace version
 
-commit, resume and done use your open task. With several open, add --task ID.
-Trace detects Claude Code and Codex. Any other agent adds --agent NAME.
+Options
+  --done                       With commit: also close the task
+  --pending TEXT               With start, commit or done: what is left for later
+  --task ID                    Use this task, when you have several open
+  --agent NAME                 Who you are, if not Claude Code, Codex or a person
+  --all                        With status: every finished task
+  -n N                         With log: how many records, 20 by default
 `
 
 // version is set by release builds.
@@ -66,7 +70,13 @@ func main() {
 			panic(err)
 		}
 	}()
-	run(os.Args[1:], os.Stdout)
+	out := terminal()
+	if out.pretty {
+		var text bytes.Buffer
+		out.Writer = &text
+		defer func() { out.page(text.Bytes()) }()
+	}
+	run(os.Args[1:], out)
 }
 
 type options struct {
@@ -106,7 +116,7 @@ func parse(args []string) (o options, err error) {
 	}
 }
 
-func run(args []string, out io.Writer) {
+func run(args []string, out view) {
 	if len(args) == 0 {
 		args = []string{"help"}
 	}
@@ -115,7 +125,8 @@ func run(args []string, out io.Writer) {
 	if errors.Is(err, flag.ErrHelp) {
 		name = "help"
 	} else if err != nil {
-		fail("%v. See git trace help", err)
+		message := strings.Replace(err.Error(), "flag provided but not defined: -", "unknown option --", 1)
+		fail("%s. See git trace help", strings.Replace(message, "flag needs an argument:", "missing value after", 1))
 	}
 	most := func(n int) {
 		if len(o.args) > n {
@@ -127,6 +138,9 @@ func run(args []string, out io.Writer) {
 		r := open()
 		if !r.exists() {
 			fmt.Fprintln(out, "No Trace records in this repository yet.")
+			if out.pretty {
+				out.row("", "", 0, "They appear once an agent works here, or when you run git trace commit -m WHAT -m WHY.", dim)
+			}
 			return
 		}
 		r.locked(func() { r.prepare(); f(r) })
@@ -137,7 +151,12 @@ func run(args []string, out io.Writer) {
 	}
 	switch name {
 	case "help", "-h", "--help", "-help":
-		fmt.Fprint(out, help)
+		for _, line := range strings.SplitAfter(help, "\n") {
+			if line == strings.TrimLeft(line, " ") && !strings.Contains(line, ".") {
+				line = out.paint(bold, strings.TrimSuffix(line, "\n")) + "\n"
+			}
+			fmt.Fprint(out, line)
+		}
 	case "version", "--version", "-v":
 		fmt.Fprintln(out, "git-trace "+buildVersion())
 	case "install":
@@ -158,17 +177,17 @@ func run(args []string, out io.Writer) {
 		read(func(r repo) { r.diff(o.args, out) })
 	case "blame":
 		if len(o.args) != 1 {
-			fail("blame needs one file")
+			fail("blame needs one file: git trace blame FILE")
 		}
 		read(func(r repo) { r.blame(o.args[0], out) })
 	case "start":
 		if len(o.messages) == 0 || len(o.messages) > 2 || o.messages[0] == "" {
-			fail("start needs -m with the request, and optionally a second -m with the plan")
+			fail("start needs the request: git trace start -m REQUEST [-m PLAN]")
 		}
 		write(func(r repo) { r.start(o, out) })
 	case "commit":
 		if len(o.messages) == 0 || len(o.messages) > 2 || o.messages[0] == "" {
-			fail("commit needs -m with what changed, and ideally a second -m with why")
+			fail("commit needs a message: git trace commit -m WHAT -m WHY")
 		}
 		write(func(r repo) { r.record(o, out) })
 	case "resume":
