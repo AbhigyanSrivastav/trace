@@ -1,0 +1,144 @@
+package main
+
+import (
+	"fmt"
+	"io"
+	"slices"
+	"strings"
+)
+
+// A git commit is matched to records by file content, not by a stored link. So the match
+// survives amend, rebase and squash as long as a file ends up with the content that was recorded.
+
+const absent = "0000000000000000000000000000000000000000"
+
+// version is one recorded change of a file, as the blob IDs before and after it.
+type version struct {
+	entry    Entry
+	old, new string
+}
+
+// raw parses git's raw diff lines into path, old blob and new blob.
+func raw(text string) (out [][3]string) {
+	for _, line := range strings.Split(text, "\n") {
+		meta, path, ok := strings.Cut(line, "\t")
+		if f := strings.Fields(meta); ok && len(f) == 5 && strings.HasPrefix(meta, ":") {
+			out = append(out, [3]string{path, f[2], f[3]})
+		}
+	}
+	return out
+}
+
+func (r repo) blob(commit, path string) string {
+	out, err := r.run(true, "", "rev-parse", "-q", "--verify", commit+":"+path)
+	if err != nil {
+		return absent
+	}
+	return out
+}
+
+// committed returns the latest commit on the current branch that gave a file this content.
+func (r repo) committed(path, blob string) string {
+	args := []string{"log", "--format=%x1e%h", "--raw", "--no-abbrev", "--no-renames", "HEAD", "--", ":(top,literal)" + path}
+	if blob != absent {
+		args = slices.Insert(args, 1, "--find-object="+blob)
+	}
+	// Git fails here when it has never seen the content, which means it is not committed.
+	log, _ := r.run(false, "", args...)
+	for _, item := range strings.Split(log, "\x1e") {
+		commit, diff, _ := strings.Cut(item, "\n")
+		for _, d := range raw(diff) {
+			if d[2] == blob {
+				return commit
+			}
+		}
+	}
+	return ""
+}
+
+// versions lists the recorded changes of every file, oldest first.
+func (r repo) versions() map[string][]version {
+	changes := map[string][][3]string{}
+	for _, item := range strings.Split(r.own("log", "--min-parents=1", "--format=%x1e%H", "--raw", "--no-abbrev", "--no-renames"), "\x1e") {
+		commit, diff, _ := strings.Cut(item, "\n")
+		changes[commit] = raw(diff)
+	}
+	out := map[string][]version{}
+	for _, e := range r.history() {
+		if e.Kind == "baseline" {
+			continue
+		}
+		for _, f := range e.Files {
+			v := version{entry: e}
+			if i := slices.IndexFunc(changes[e.commit], func(c [3]string) bool { return c[0] == f.Path }); i >= 0 {
+				v.old, v.new = changes[e.commit][i][1], changes[e.commit][i][2]
+			} else {
+				// The change was swept up before its agent explained it.
+				v.old = r.blob(e.commit, f.Path)
+				v.new = v.old
+			}
+			out[f.Path] = append(out[f.Path], v)
+		}
+	}
+	return out
+}
+
+// show prints the reasoning behind one git commit: each task, and under it each file change.
+func (r repo) show(commit string, out io.Writer) {
+	r.prepare()
+	title, err := r.run(false, "", "log", "-1", "--format=%h %s", "--end-of-options", commit)
+	check(err)
+	fmt.Fprintln(out, "commit "+title)
+	diff, err := r.run(false, "", "diff-tree", "-r", "--root", "--no-commit-id", "--raw", "--no-abbrev", "--no-renames", "--end-of-options", commit)
+	check(err)
+	versions := r.versions()
+	found := map[string][]Entry{} // By task, with only the files that are in this commit.
+	var missing []string
+	for _, d := range raw(diff) {
+		path, list := d[0], versions[d[0]]
+		last := len(list) - 1
+		for last >= 0 && list[last].new != d[2] {
+			last--
+		}
+		if last < 0 {
+			missing = append(missing, path)
+			continue
+		}
+		// Steps that led here from the parent commit belong to this commit too.
+		first := last
+		for first > 0 && list[first].old != d[1] {
+			first--
+		}
+		if list[first].old != d[1] {
+			first = last
+		}
+		for _, v := range list[first : last+1] {
+			e := v.entry
+			e.Files = []File{e.Files[e.index(path)]}
+			task := e.Task
+			if len(e.Maybe) == 1 {
+				task = e.Maybe[0]
+			}
+			found[task] = append(found[task], e)
+		}
+	}
+	print := func(entries []Entry) {
+		for _, e := range entries {
+			fmt.Fprintf(out, "  * %s %s, %s: %s\n", e.commit[:8], e.Files[0].name(), who(e), e.Files[0].reason())
+		}
+	}
+	for _, t := range tasks(r.history()) {
+		if t.ID == "" || found[t.ID] == nil {
+			continue
+		}
+		fmt.Fprintf(out, "trace %s, task %s [%s] %s\n  prompt: %s\n  plan: %s\n", t.commit[:8], t.ID, t.state(), t.agent, clip(t.prompt, 300), clip(t.plan, 300))
+		print(found[t.ID])
+	}
+	if found[""] != nil {
+		fmt.Fprintln(out, "without a task")
+		print(found[""])
+	}
+	if len(missing) > 0 {
+		fmt.Fprintln(out, "no recorded reason matches: "+list(missing, 10))
+	}
+}
