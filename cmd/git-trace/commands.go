@@ -377,12 +377,12 @@ func (r repo) status(everything bool, out view) {
 	}
 	if len(open)+len(unknown)+len(later)+len(finished) == 0 {
 		fmt.Fprintln(out, "No recorded work yet.")
-	} else if out.pretty {
+	} else if listed := slices.Concat(open, later, finished); out.pretty && len(listed) > 0 {
 		fmt.Fprintln(out)
 		if len(open)+len(later) > 0 {
-			out.row("git trace resume TASK", dim, 23, "continue a task", dim)
+			out.row("git trace resume "+listed[0].ID, dim, 25, "continue this task", dim)
 		}
-		out.row("git trace show TASK", dim, 23, "see its files and reasons", dim)
+		out.row("git trace show "+listed[0].ID, dim, 25, "see its files and reasons", dim)
 	}
 }
 

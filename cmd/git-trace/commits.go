@@ -112,7 +112,31 @@ func (r repo) show(name string, out view) {
 			return
 		}
 	}
+	if name == "HEAD" {
+		r.newest(all, out)
+		return
+	}
 	fail("%s is not a git commit, a record or a task", name)
+}
+
+// newest explains the task that changed something last, for a repository without commits.
+func (r repo) newest(all []*Task, out view) {
+	var last *Task
+	for _, t := range all {
+		if t.ID != "" && len(t.entries) > 0 && (last == nil || !t.active.Before(last.active)) {
+			last = t
+		}
+	}
+	if last == nil {
+		fmt.Fprintln(out, "No git commits and no recorded changes yet.")
+		return
+	}
+	out.hint("No git commits yet. This is the latest recorded task.")
+	if out.pretty {
+		fmt.Fprintln(out)
+	}
+	r.attach(all)
+	out.task(last, 1000)
 }
 
 // reasons prints what led to one git commit: each task, and under it each file change.

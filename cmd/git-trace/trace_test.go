@@ -198,10 +198,20 @@ func TestNoCommitYet(t *testing.T) {
 	f.as("", "")
 	f.git("init", "-q")
 	f.git("config", "user.name", "Dana")
+	f.trace("start", "-m", "Nothing changed yet")
+	f.has(f.trace("show"), "No git commits and no recorded changes yet")
+	f.trace("done")
 	f.write("a.txt", "a\n")
 	f.write("b.txt", "b\n")
 	f.has(f.trace("commit", "-m", "First file", "a.txt"), "a.txt (+1 -0)", "changed but not recorded: b.txt")
 	f.has(f.trace("status"), "First file", "author unknown: b.txt")
+	f.has(f.trace("show"), "latest recorded task", "First file", "a.txt (+1 -0)")
+	f.has(f.trace("show", "HEAD"), "First file")
+	f.has(f.trace("log"), "First file")
+	f.has(f.trace("blame", "a.txt"), "status: uncommitted")
+	f.has(f.trace("diff"), "new file: b.txt")
+	f.commit("one", "a.txt")
+	f.lacks(f.trace("show"), "No git commits")
 }
 
 func TestErrorsAndHelp(t *testing.T) {
@@ -419,6 +429,8 @@ func TestTerminal(t *testing.T) {
 	var text bytes.Buffer
 	run([]string{"status"}, view{Writer: &text, pretty: true, color: true, width: 80})
 	f.has(text.String(), "\x1b[32m  ✓\x1b[0m", "Not started", "In progress, not recorded", "and 4 more")
+	// The commands it suggests can be pasted.
+	f.has(text.String(), "git trace resume "+id, "git trace show "+id)
 }
 
 func TestInstall(t *testing.T) {
